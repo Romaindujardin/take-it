@@ -39,7 +39,7 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 - **Page images** — an export panel with thumbnails, multi-select, and direct download.
 - **Formats and quality** — 2160p, 1440p, 1080p, 720p, 480p, 360p, or best available; MP4, MP3, M4A, OPUS, FLAC, WAV; forced MP4 remux; HLS/DASH via ffmpeg.
 - **Queue** — 1–6 concurrent downloads, a persistent queue, cancel/retry/manual start/open in Finder, and percentage, speed, ETA, and byte counts. yt-dlp resumes `.part` files when the server allows it; direct HTTP downloads restart.
-- **Watchdogs** — a probe that stalls for 3 minutes is stopped; a download with no progress for 10 minutes is marked failed.
+- **Watchdogs** — a probe still running after 3 minutes is stopped; a download with no progress for 10 minutes is marked failed.
 - **History** — kept separately from the queue; clearing the queue does not erase it. Retention is 1, 5, 15, or 30 days, or indefinite.
 - **Comfort** — a launch toast with the domain, readable filenames preferred over hashes, and filename collisions resolved.
 - **Network controls** — HTTP/SOCKS5 proxy (ffmpeg's HLS/DASH path only supports HTTP), custom User-Agent and headers, browser cookies, optional relaxed TLS.
@@ -52,7 +52,7 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 
 [Latest release](https://github.com/Romaindujardin/take-it/releases/latest) for macOS 13+ on Apple Silicon.
 
-Download the zip, move `Take It.app` to `/Applications`, and run it. The release is ad-hoc signed and not notarized: on first launch, right-click Take It → **Open**, or use **System Settings → Privacy & Security → Open Anyway**.
+Download the zip or the dmg, move `Take It.app` to `/Applications`, and run it. The release is ad-hoc signed and not notarized: on first launch, right-click Take It → **Open**, or use **System Settings → Privacy & Security → Open Anyway**.
 
 Take It does not bundle yt-dlp or ffmpeg: install them with `brew install yt-dlp ffmpeg` (or let the Homebrew cask do it). If you prefer, build from source.
 
