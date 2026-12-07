@@ -963,9 +963,10 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
         rescanButton.isEnabled = !isDownloading
 
         if !isDownloading {
+            let emptyMessage = "Aucune image détectée pour le moment. Lance la page puis actualise."
             if currentImages.isEmpty {
-                statusLabel.stringValue = "Aucune image détectée pour le moment. Lance la page puis actualise."
-            } else if statusLabel.stringValue.isEmpty {
+                statusLabel.stringValue = emptyMessage
+            } else if statusLabel.stringValue.isEmpty || statusLabel.stringValue == emptyMessage {
                 statusLabel.stringValue = "Clique une image pour la désélectionner, puis télécharge."
             }
         }
