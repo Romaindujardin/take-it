@@ -66,7 +66,7 @@ brew trust --cask romaindujardin/take-it/take-it
 brew install --cask take-it
 ```
 
-`brew trust` exists in Homebrew 7; on older versions, skip that line. The cask is not in the official Homebrew repository. Update it with `brew upgrade --cask take-it`.
+Homebrew 6.0.0 and later require the `trust` step; on older versions, skip that line. The cask is self-hosted because the official Homebrew repository requires a Developer ID signature and notarization; this build is ad-hoc. Update it with `brew upgrade --cask take-it`.
 
 ### Build from source
 
