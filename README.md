@@ -1,7 +1,8 @@
 <div align="center">
   <img src="docs/logo.png" width="560" alt="take▸it — Take It">
   <h1>Take It</h1>
-  <p><strong>Open-source video and audio downloader for macOS.</strong></p>
+  <p><strong>Video and audio downloader for macOS.</strong></p>
+  <p>Open-source code under a source-available license (Apache 2.0 + Commons Clause).</p>
   <p>Native Swift/AppKit, powered by <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and <a href="https://ffmpeg.org">ffmpeg</a>.</p>
   <p>
     <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-0E1B1F?logo=apple&logoColor=white">
@@ -24,15 +25,25 @@
 
 For pages that need a session, a captcha, or a JavaScript player, Take It opens the page in an integrated WebKit browser and lists the media it detects. Downloads run locally; the app has no Take It server and no telemetry.
 
+## Preview
+
+<p align="center">
+  <img src="docs/social.png" width="720" alt="Take It — Prends. Garde. Video downloader">
+</p>
+
 ## Features
 
-- **Native macOS app** — Swift/AppKit, no Electron, `arm64`, macOS 13 or later.
-- **yt-dlp coverage** — 1,000+ sites, video and audio, quality from 360p to 2160p.
-- **Guided extraction** — a WebKit browser for pages that need a login, a captcha, or a JavaScript player; pick the exact media from the detected list.
-- **Formats** — MP4, MP3, M4A, OPUS, FLAC, WAV; direct files; HLS/DASH via ffmpeg.
-- **Queue and history** — 1–6 parallel downloads, resume, retry, a persistent queue, and a separate history.
-- **Network controls** — HTTP/SOCKS5 proxy, custom User-Agent and headers, browser cookies, optional relaxed TLS.
-- **Local by default** — no Take It server, no telemetry, no analytics, no update check. Requests go to the sites you open and to yt-dlp extractors.
+- **Acquisition** — URL field, paste, or drag-and-drop. Take It recognizes direct files, HLS/DASH manifests, web pages, and links that need an extractor. It also accepts `takeit://open?url=<encoded URL>`.
+- **yt-dlp coverage** — 1,000+ sites, video and audio, with direct files and HLS/DASH handled as well.
+- **Guided extraction** — an integrated WebKit browser with an address bar, back/forward/reload; it detects `video`/`audio` elements, `fetch`/XHR requests, HLS/DASH manifests, and iframes. **Sélection** highlights the page's clickable elements; one click adds the exact media.
+- **Page images** — an export panel with thumbnails, multi-select, and direct download.
+- **Formats and quality** — 2160p, 1440p, 1080p, 720p, 480p, 360p, or best available; MP4, MP3, M4A, OPUS, FLAC, WAV; forced MP4 remux; HLS/DASH via ffmpeg.
+- **Queue** — 1–6 concurrent downloads, a persistent queue, cancel/retry/manual start/open in Finder, and percentage, speed, ETA, and byte counts. yt-dlp resumes `.part` files when the server allows it; direct HTTP downloads restart.
+- **Watchdogs** — a probe that stalls for 3 minutes is stopped; a download with no progress for 10 minutes is marked failed.
+- **History** — kept separately from the queue; clearing the queue does not erase it. Retention is 1, 5, 15, or 30 days, or indefinite.
+- **Comfort** — a launch toast with the domain, readable filenames preferred over hashes, and filename collisions resolved.
+- **Network controls** — HTTP/SOCKS5 proxy (ffmpeg's HLS/DASH path only supports HTTP), custom User-Agent and headers, browser cookies, optional relaxed TLS.
+- **Local by default** — no Take It server, no telemetry, no analytics, no update check. Session cookies are never written to `queue.json` or `history.json`.
 - **Source-available** — Apache 2.0 + Commons Clause: free for personal and noncommercial use; resale and paid services are not permitted.
 
 ## Install
@@ -41,7 +52,9 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 
 [Latest release](https://github.com/Romaindujardin/take-it/releases/latest) for macOS 13+ on Apple Silicon.
 
-The release is ad-hoc signed and not notarized. On first launch, right-click Take It → **Open**, or use **System Settings → Privacy & Security → Open Anyway**. Take It does not bundle yt-dlp or ffmpeg: install them with `brew install yt-dlp ffmpeg` (or let the Homebrew cask do it). If you prefer, build from source.
+Download the zip, move `Take It.app` to `/Applications`, and run it. The release is ad-hoc signed and not notarized: on first launch, right-click Take It → **Open**, or use **System Settings → Privacy & Security → Open Anyway**.
+
+Take It does not bundle yt-dlp or ffmpeg: install them with `brew install yt-dlp ffmpeg` (or let the Homebrew cask do it). If you prefer, build from source.
 
 ### Homebrew
 
@@ -53,7 +66,7 @@ brew trust --cask romaindujardin/take-it/take-it
 brew install --cask take-it
 ```
 
-It installs Take It and declares `yt-dlp` and `ffmpeg` as dependencies. The cask is not in the official Homebrew repository, so Homebrew 7 requires the one-time `trust` step. Update it with `brew upgrade --cask take-it`.
+`brew trust` exists in Homebrew 7; on older versions, skip that line. The cask is not in the official Homebrew repository. Update it with `brew upgrade --cask take-it`.
 
 ### Build from source
 
@@ -76,8 +89,8 @@ cp -R "build/Take It.app" /Applications/
 
 ## Usage
 
-1. Paste a URL in the main window and press **Download** (or Return).
-2. If the page needs a session, open **Extraction guidée** (Guided extraction, `⌘⇧B`), sign in, play the media, and pick it from the **Médias détectés** list.
+1. Paste a URL (or drag it onto the window) and press **Télécharger** (Download; or Return).
+2. If the page needs a session, open **Extraction guidée** (Guided extraction, `⌘⇧B`), sign in, play the media, and pick it from the **Médias détectés** list. **Sélection** adds the exact element; **Images de la page** exports the page's images.
 3. Choose a quality if the extractor exposes several.
 4. Find finished downloads in the queue or the history.
 
