@@ -45,13 +45,15 @@ The release is ad-hoc signed and not notarized. On first launch, right-click Tak
 
 ### Homebrew
 
-The cask is in this repository:
+The cask lives in this repository. Tap it once, trust it, then install:
 
 ```bash
-brew install --cask ./Casks/take-it.rb
+brew tap romaindujardin/take-it https://github.com/Romaindujardin/take-it
+brew trust --cask romaindujardin/take-it/take-it
+brew install --cask take-it
 ```
 
-It installs Take It and declares `yt-dlp` and `ffmpeg` as dependencies. The cask is not in the official Homebrew repository.
+It installs Take It and declares `yt-dlp` and `ffmpeg` as dependencies. The cask is not in the official Homebrew repository, so Homebrew 7 requires the one-time `trust` step. Update it with `brew upgrade --cask take-it`.
 
 ### Build from source
 
