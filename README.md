@@ -31,7 +31,7 @@ La plupart des téléchargeurs Mac sont payants, par abonnement, ou passent par 
 ## Pourquoi Take It
 
 - **Il ouvre la page quand le lien ne suffit pas.** Les sites qui demandent une connexion, un captcha ou un lecteur JavaScript se traitent dans un navigateur WebKit intégré : la session s'établit, Take It observe le trafic et propose les médias détectés.
-- **Il fait le travail en local.** Aucun serveur Take It, aucune télémétrie, aucune analyse d'usage. Les requêtes réseau vont aux sites que tu ouvres et aux extracteurs de yt-dlp. Les cookies de session ne sont jamais enregistrés dans la file ni dans l'historique.
+- **Il fait le travail en local.** Aucun serveur Take It, aucune télémétrie, aucune analyse d'usage. Les requêtes réseau vont aux sites que tu ouvres et aux extracteurs de yt-dlp. Les cookies de session ne sont jamais écrits dans `queue.json` ni dans `history.json`.
 - **Il est gratuit, et il le reste.** La licence Apache 2.0 + Commons Clause interdit la revente et les services payants. Pas de version « Pro », pas de fonctionnalité derrière un abonnement.
 - **Il est natif.** Swift/AppKit, pas Electron ; build `arm64` pour Apple Silicon ; macOS 13 Ventura ou plus récent.
 - **Il s'appuie sur les meilleurs outils.** yt-dlp pour l'extraction et la couverture des sites, ffmpeg pour les flux HLS/DASH et les conversions.
@@ -128,7 +128,7 @@ C'est une licence **source-available** : le code est public, mais la clause Comm
 - [ffmpeg](https://ffmpeg.org) — fusion, conversion, HLS/DASH. Licence LGPL ou GPL selon le build.
 - **Swift, AppKit, WebKit** — fournis par macOS.
 
-Take It n'embarque ni yt-dlp ni ffmpeg : il les cherche d'abord dans `Contents/Resources/bin`, puis dans le `PATH`, puis dans `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` et `/bin`.
+Take It n'embarque ni yt-dlp ni ffmpeg : il cherche d'abord le chemin personnalisé défini dans **Réglages → Moteurs**, puis `Contents/Resources/bin`, puis le `PATH`, puis `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin` et `/bin`.
 
 ## Avertissement
 
