@@ -195,8 +195,8 @@ enum Engine {
             "-f", selector,
             "-o", outputTemplate,
             "--progress-template",
-            "download:SIPHONPROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes_estimate)s",
-            "--print", "after_move:SIPHONFILE|%(filepath)s"
+            "download:TAKEITPROG|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes_estimate)s",
+            "--print", "after_move:TAKEITFILE|%(filepath)s"
         ]
         if forceMP4 && !audioOnly {
             args.append(contentsOf: ["--merge-output-format", "mp4", "--remux-video", "mp4"])
@@ -232,7 +232,7 @@ enum Engine {
 
     static func parseProgress(_ line: String) -> Progress? {
         let cleaned = line.hasPrefix("[download] ") ? String(line.dropFirst(11)) : line
-        guard cleaned.hasPrefix("SIPHONPROG|") else { return nil }
+        guard cleaned.hasPrefix("TAKEITPROG|") else { return nil }
         let parts = cleaned.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 6 else { return nil }
         let percent = Double(parts[1].replacingOccurrences(of: "%", with: "")
@@ -248,8 +248,8 @@ enum Engine {
     }
 
     static func parseFileLine(_ line: String) -> String? {
-        guard line.hasPrefix("SIPHONFILE|") else { return nil }
-        return String(line.dropFirst("SIPHONFILE|".count))
+        guard line.hasPrefix("TAKEITFILE|") else { return nil }
+        return String(line.dropFirst("TAKEITFILE|".count))
     }
 
     static func clean(_ raw: String) -> String {

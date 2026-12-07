@@ -160,15 +160,15 @@ enum SelfTest {
         check("candidat blob refusé",
               model.candidates.count == 1 && model.candidates.first?.url == "https://example.com/media/a.mp4")
 
-        let progress = Engine.parseProgress("SIPHONPROG| 42.0%| 1.2MiB/s|00:03|100|200")
+        let progress = Engine.parseProgress("TAKEITPROG| 42.0%| 1.2MiB/s|00:03|100|200")
         check("parsing progression", progress != nil && abs((progress?.percent ?? 0) - 0.42) < 0.0001,
               progress.map { "\($0.percent)" } ?? "nil")
         // HLS fragment estimates come as floats: the total must still be shown.
         check("progression avec total décimal",
-              Engine.parseProgress("SIPHONPROG|  7.4%|  14.55MiB/s|02:04|150170816|2036780734.419753")?.total == 2_036_780_734,
-              Engine.parseProgress("SIPHONPROG|  7.4%|  14.55MiB/s|02:04|150170816|2036780734.419753").map { "\($0.total)" } ?? "nil")
+              Engine.parseProgress("TAKEITPROG|  7.4%|  14.55MiB/s|02:04|150170816|2036780734.419753")?.total == 2_036_780_734,
+              Engine.parseProgress("TAKEITPROG|  7.4%|  14.55MiB/s|02:04|150170816|2036780734.419753").map { "\($0.total)" } ?? "nil")
         check("parsing fichier final",
-              Engine.parseFileLine("SIPHONFILE|/tmp/a.mp4") == "/tmp/a.mp4")
+              Engine.parseFileLine("TAKEITFILE|/tmp/a.mp4") == "/tmp/a.mp4")
 
         check("détection HLS", EngineHint.kind(of: "https://x.test/live/index.m3u8?token=1") == .manifest)
         check("détection MP4", EngineHint.kind(of: "https://x.test/a/b.mp4") == .mediaFile)
@@ -359,7 +359,7 @@ enum SelfTest {
         run.launch(executable: ytdlp,
                    arguments: downloadArgs,
                    onLine: { line, isError in
-            if !isError, !line.hasPrefix("SIPHONPROG|") { runOutput += line + "\n" }
+            if !isError, !line.hasPrefix("TAKEITPROG|") { runOutput += line + "\n" }
             if let progress = Engine.parseProgress(line) {
                 progressLines += 1
                 lastPercent = max(lastPercent, progress.percent)
