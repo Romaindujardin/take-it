@@ -1,0 +1,1699 @@
+import Foundation
+import AppKit
+import Network
+import QuartzCore
+import WebKit
+
+// MARK: - JavaScript sniffer
+
+enum MediaSniffer {
+    static let script = #"""
+    (function () {
+      if (window.__takeit) return;
+
+      var MEDIA = /\.(m3u8|mpd|mp4|m4v|webm|mkv|mov|flv|mp3|m4a|aac|ogg|opus|wav|flac)(\?|#|$)/i;
+      var HINT = /(videoplayback|master\.m3u8|playlist\.m3u8|manifest\.mpd|\/hls\/|\/dash\/)/i;
+      // Ad and tracker hosts: their "media" is never the user's target.
+      var IGNORED = /(^|\.)(adnxs\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|2mdn\.net|scorecardresearch\.com|amazon-adsystem\.com|adform\.net|adsrvr\.org|pubmatic\.com|rubiconproject\.com|criteo\.(com|net)|taboola\.com|outbrain\.com|teads\.tv|smartadserver\.com|casalemedia\.com|openx\.net|33across\.com|yieldmo\.com|sharethrough\.com|moatads\.com|serving-sys\.com|tremorhub\.com|spotxchange\.com)$/i;
+      var state = window.__takeit = { seen: {}, pick: false, timer: null, hover: null, media: [] };
+
+      function looksMedia(url) {
+        if (!url) return false;
+        if (MEDIA.test(url)) return true;
+        if (HINT.test(url)) return true;
+        if (/[?&](mime|format|type)=/i.test(url) && /(video|audio|m3u8|mpd|mp4|webm)/i.test(url)) return true;
+        return false;
+      }
+
+      function post(url, kind, extra) {
+        try {
+          if (!url) return;
+          if (/^blob:/i.test(url) || /^data:/i.test(url)) return;
+          var abs = new URL(url, location.href).href;
+          if (!/^https?:/i.test(abs)) return;
+          if (IGNORED.test(new URL(abs).hostname)) return;
+          var key = kind + '|' + abs;
+          if (state.seen[key]) return;
+          state.seen[key] = true;
+          if (kind !== 'pick' && state.media.indexOf(abs) < 0) {
+            state.media.unshift(abs);
+            if (state.media.length > 80) state.media.pop();
+          }
+          window.webkit.messageHandlers.takeit.postMessage({
+            url: abs,
+            kind: kind,
+            page: location.href,
+            pageTitle: document.title,
+            extra: extra || {}
+          });
+        } catch (e) {}
+      }
+
+      function consider(url, kind) {
+        if (looksMedia(url)) post(url, kind);
+      }
+
+      // Always report a media element's real source, extension or not.
+      function considerElement(url, tag) {
+        if (!url) return;
+        try {
+          var abs = new URL(url, location.href);
+          // An empty src attribute resolves to the page itself: not a media.
+          if (abs.href === location.href) return;
+          post(abs.href, 'element', { tag: tag });
+        } catch (e) {}
+      }
+
+      function scan() {
+        try {
+          document.querySelectorAll('video, audio').forEach(function (el) {
+            if (el.currentSrc) considerElement(el.currentSrc, el.tagName);
+            if (el.src) considerElement(el.src, el.tagName);
+            el.querySelectorAll('source').forEach(function (s) {
+              if (s.src) considerElement(s.src, 'SOURCE');
+            });
+          });
+          document.querySelectorAll('a[href]').forEach(function (a) { consider(a.href, 'link'); });
+          performance.getEntriesByType('resource').forEach(function (e) { consider(e.name, 'network'); });
+        } catch (e) {}
+        scanImages();
+      }
+
+      // ---- Images: the export panel lists every picture of the page ----
+
+      var IMAGE_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|svg|ico|tiff?)(\?|#|$)/i;
+      var imageSeen = {};
+
+      // A srcset lists candidates; keep the widest one (the original picture).
+      function bestFromSrcset(value) {
+        if (!value) return '';
+        var best = '';
+        var bestScore = -1;
+        value.split(',').forEach(function (part) {
+          var bits = part.trim().split(/\s+/);
+          if (!bits.length || !bits[0]) return;
+          var descriptor = bits[1] || '';
+          var score = 1;
+          if (/^\d+(\.\d+)?w$/.test(descriptor)) score = parseFloat(descriptor);
+          else if (/^\d+(\.\d+)?x$/.test(descriptor)) score = parseFloat(descriptor) * 1000;
+          if (score > bestScore) { bestScore = score; best = bits[0]; }
+        });
+        return best;
+      }
+
+      function urlFromCSS(value) {
+        if (!value) return '';
+        var match = /url\(["']?([^"')]+)["']?\)/.exec(value);
+        return match ? match[1] : '';
+      }
+
+      function addImage(raw, extra) {
+        if (!raw) return;
+        try {
+          var abs = new URL(raw, location.href);
+          if (!/^https?:$/i.test(abs.protocol)) return;
+          if (IGNORED.test(abs.hostname)) return;
+          if (imageSeen[abs.href]) return;
+          imageSeen[abs.href] = true;
+          window.webkit.messageHandlers.takeitimages.postMessage({
+            url: abs.href,
+            page: location.href,
+            pageTitle: document.title,
+            width: (extra && extra.width) || 0,
+            height: (extra && extra.height) || 0,
+            alt: (extra && extra.alt) || ''
+          });
+        } catch (e) {}
+      }
+
+      function scanImages() {
+        try {
+          document.querySelectorAll('img').forEach(function (img) {
+            var info = {
+              width: img.naturalWidth || 0,
+              height: img.naturalHeight || 0,
+              alt: img.alt || ''
+            };
+            if (img.currentSrc) addImage(img.currentSrc, info);
+            addImage(img.getAttribute('src'), info);
+            addImage(bestFromSrcset(img.getAttribute('srcset')), info);
+            ['data-src', 'data-original', 'data-lazy-src', 'data-lazy', 'data-image', 'data-echo']
+              .forEach(function (name) { addImage(img.getAttribute(name), info); });
+            addImage(bestFromSrcset(img.getAttribute('data-srcset')), info);
+          });
+          document.querySelectorAll('source[srcset]').forEach(function (source) {
+            addImage(bestFromSrcset(source.getAttribute('srcset')), {});
+          });
+          document.querySelectorAll('a[href]').forEach(function (link) {
+            if (IMAGE_EXT.test(link.getAttribute('href') || '')) {
+              addImage(link.getAttribute('href'), { alt: link.getAttribute('title') || '' });
+            }
+          });
+          document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="image_src"]')
+            .forEach(function (link) { addImage(link.getAttribute('href'), {}); });
+          document.querySelectorAll('meta[property="og:image"], meta[property="og:image:secure_url"], meta[name="twitter:image"]')
+            .forEach(function (meta) { addImage(meta.getAttribute('content'), {}); });
+          // Pictures set in an inline style are cheap to read, unlike a
+          // getComputedStyle pass over every element of the page.
+          document.querySelectorAll('[style]').forEach(function (element) {
+            addImage(urlFromCSS(element.style.backgroundImage), {});
+          });
+          document.querySelectorAll('[data-bg], [data-background], [data-background-image]')
+            .forEach(function (element) {
+              addImage(element.getAttribute('data-bg')
+                || element.getAttribute('data-background')
+                || element.getAttribute('data-background-image'), {});
+            });
+        } catch (e) {}
+      }
+
+      // Pick mode: crosshair cursor + live highlight of the element under the pointer.
+      function ensureStyle() {
+        if (document.getElementById('__takeit-style')) return;
+        var style = document.createElement('style');
+        style.id = '__takeit-style';
+        style.textContent = 'html.__takeit-pick, html.__takeit-pick *{cursor:crosshair !important;}' +
+          '.__takeit-hover{outline:2px solid #2f7bff !important;outline-offset:2px !important;background:rgba(47,123,255,0.10) !important;}';
+        (document.head || document.documentElement).appendChild(style);
+      }
+
+      state.setPick = function (value) {
+        state.pick = !!value;
+        ensureStyle();
+        document.documentElement.classList.toggle('__takeit-pick', state.pick);
+        if (!state.pick && state.hover) { state.hover.classList.remove('__takeit-hover'); state.hover = null; }
+      };
+
+      var originalFetch = window.fetch;
+      if (originalFetch) {
+        window.fetch = function () {
+          try {
+            var arg = arguments[0];
+            consider(typeof arg === 'string' ? arg : (arg && arg.url), 'fetch');
+          } catch (e) {}
+          return originalFetch.apply(this, arguments);
+        };
+      }
+
+      var originalOpen = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        try { consider(url, 'xhr'); } catch (e) {}
+        return originalOpen.apply(this, arguments);
+      };
+
+      try {
+        var descriptor = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'src');
+        if (descriptor && descriptor.set) {
+          Object.defineProperty(HTMLMediaElement.prototype, 'src', {
+            configurable: true,
+            get: descriptor.get,
+            set: function (value) {
+              try {
+                if (value) post(new URL(value, location.href).href, 'element', { tag: this.tagName });
+              } catch (e) {}
+              return descriptor.set.call(this, value);
+            }
+          });
+        }
+      } catch (e) {}
+
+      try {
+        var setAttribute = Element.prototype.setAttribute;
+        Element.prototype.setAttribute = function (name, value) {
+          if ((name === 'src' || name === 'href') && value) {
+            try {
+              if (/^video$|^audio$|^source$/i.test(this.tagName)) {
+                post(new URL(value, location.href).href, 'element', { tag: this.tagName });
+              } else if (/^img$/i.test(this.tagName)) {
+                addImage(value, { alt: this.alt || '' });
+              } else {
+                consider(value, 'element');
+              }
+            } catch (e) {}
+          }
+          return setAttribute.apply(this, arguments);
+        };
+      } catch (e) {}
+
+      document.addEventListener('mouseover', function (event) {
+        if (!state.pick) return;
+        var target = event.target;
+        if (!target || !(target instanceof Element)) return;
+        if (state.hover === target) return;
+        if (state.hover) state.hover.classList.remove('__takeit-hover');
+        state.hover = target;
+        target.classList.add('__takeit-hover');
+      }, true);
+
+      document.addEventListener('mouseout', function () {
+        if (state.hover) { state.hover.classList.remove('__takeit-hover'); state.hover = null; }
+      }, true);
+
+      // Resolve what the user pointed at to a downloadable URL. Modern players
+      // expose a blob: URL; the real target is then the sniffed HLS/DASH manifest.
+      function resolveMedia(target) {
+        var list = [];
+        function add(value) {
+          if (!value) return;
+          try {
+            var abs = new URL(value, location.href).href;
+            if (!/^https?:/i.test(abs)) return;
+            if (IGNORED.test(new URL(abs).hostname)) return;
+            if (list.indexOf(abs) < 0) list.push(abs);
+          } catch (e) {}
+        }
+        var holder = target.closest('video, audio, source, a[href]');
+        if (holder) {
+          add(holder.currentSrc);
+          add(holder.src);
+          if (holder.tagName === 'A') {
+            if (looksMedia(holder.href)) add(holder.href);
+          } else {
+            add(holder.href);
+          }
+          if (holder.querySelectorAll) {
+            holder.querySelectorAll('source').forEach(function (s) {
+              add(s.src);
+              add(s.getAttribute('src'));
+            });
+          }
+        }
+        var dataHolder = target.closest('[data-src],[data-url],[data-video],[data-hls],[data-file]');
+        if (dataHolder) {
+          ['data-src', 'data-url', 'data-video', 'data-hls', 'data-file'].forEach(function (name) {
+            add(dataHolder.getAttribute(name));
+          });
+        }
+        if (!list.length) {
+          var style = getComputedStyle(target).backgroundImage || '';
+          var match = style.match(/url\(["']?([^"')]+)["']?\)/);
+          if (match) add(match[1]);
+        }
+        // Sniffed resources are the fallback for blob/MSE players.
+        var sniffed = state.media.slice();
+        sniffed.filter(function (u) { return /\.(m3u8|mpd)(\?|#|$)/i.test(u); }).forEach(add);
+        sniffed.forEach(add);
+        return list.length ? list[0] : null;
+      }
+
+      document.addEventListener('click', function (event) {
+        if (!state.pick) return;
+        var target = event.target;
+        if (!target || !(target instanceof Element)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        var url = resolveMedia(target);
+        window.webkit.messageHandlers.takeit.postMessage({
+          url: url || '',
+          kind: 'pick',
+          page: location.href,
+          pageTitle: document.title,
+          extra: { text: (target.innerText || target.tagName || '').slice(0, 80) }
+        });
+        state.setPick(false);
+      }, true);
+
+      try {
+        new MutationObserver(function () {
+          clearTimeout(state.timer);
+          state.timer = setTimeout(scan, 350);
+        }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'href'] });
+      } catch (e) {}
+
+      setInterval(scan, 2000);
+      scan();
+    })();
+    """#
+}
+
+// MARK: - Browser model
+
+/// What was just put in the download queue, so the window can confirm it.
+enum QueueNotice {
+    case media(name: String)
+    case page(title: String)
+}
+
+final class BrowserModel: NSObject {
+    var onChange: (() -> Void)?
+    /// Called when the page's picture list changes, without touching media state.
+    var onImagesChange: (() -> Void)?
+    /// Creates a real pop-up window; nil means the pop-up is blocked.
+    var popupHandler: PopupFactory?
+    /// Called after a media (or page) was successfully put in the queue.
+    var onQueued: ((QueueNotice) -> Void)?
+
+    private(set) var address = ""
+    private(set) var pageTitle = ""
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
+    private(set) var isLoading = false
+    private(set) var progress: Double = 0
+    private(set) var candidates: [MediaCandidate] = []
+    private(set) var images: [PageImage] = []
+    private(set) var statusNote = ""
+    var pickMode = false {
+        didSet { applyPickMode(); notify() }
+    }
+
+    weak var webView: WKWebView?
+    private let store = DownloadStore.shared
+    /// WebKit sometimes publishes the document title after `didFinish`;
+    /// observing it keeps the page title (and the download file name) current.
+    private var titleObservation: NSKeyValueObservation?
+
+    func makeWebView() -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .default()
+        // Scripted `window.open` must reach our delegate so the preference can decide.
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        let controller = WKUserContentController()
+        controller.add(self, name: "takeit")
+        controller.add(self, name: "takeitimages")
+        controller.addUserScript(WKUserScript(source: MediaSniffer.script,
+                                              injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: false))
+        configuration.userContentController = controller
+
+        if #available(macOS 14.0, *) {
+            if let proxy = Self.parseProxy(store.settings.proxyURL) {
+                let endpoint = nw_endpoint_create_host(proxy.host, String(proxy.port))
+                let raw: nw_proxy_config_t? = proxy.socks
+                    ? nw_proxy_config_create_socksv5(endpoint)
+                    : nw_proxy_config_create_http_connect(endpoint, nil)
+                configuration.websiteDataStore.proxyConfigurations = raw.map { [ProxyConfiguration(_nw: $0)] } ?? []
+            } else {
+                // Disabling the proxy in Settings must also clear the web view's data store.
+                configuration.websiteDataStore.proxyConfigurations = []
+            }
+        }
+
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        titleObservation = webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
+            DispatchQueue.main.async {
+                guard let self, self.webView === webView else { return }
+                let title = webView.title ?? ""
+                guard !title.isEmpty, title != self.pageTitle else { return }
+                self.pageTitle = title
+                self.notify()
+            }
+        }
+        if !store.settings.userAgent.isEmpty {
+            webView.customUserAgent = store.settings.userAgent
+        }
+        self.webView = webView
+        return webView
+    }
+
+    func loadStartPage() {
+        let html = """
+        <html><head><meta charset="utf-8">
+        <style>
+          :root { color-scheme: dark light; }
+          body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; height: 100vh;
+                 display: flex; align-items: center; justify-content: center; background: #101014; color: #f2f2f7; }
+          .card { max-width: 520px; padding: 36px; text-align: center; }
+          h1 { font-size: 26px; margin: 0 0 10px; }
+          p { color: #a1a1aa; line-height: 1.5; font-size: 14px; margin: 8px 0; }
+          .hint { margin-top: 22px; padding: 14px 16px; border: 1px solid #2c2c33; border-radius: 10px; text-align: left; font-size: 13px; }
+          code { background: #1d1d22; padding: 2px 5px; border-radius: 4px; }
+        </style></head>
+        <body><div class="card">
+          <h1>Navigateur guidé</h1>
+          <p>Colle l'adresse d'une page dans la barre ci-dessus, ouvre-la, connecte-toi, résous le captcha…</p>
+          <div class="hint">
+            <p>1. Lance la lecture du média dans la page.</p>
+            <p>2. Les flux détectés (HLS, DASH, MP4, audio) apparaissent à droite.</p>
+            <p>3. Ou clique <b>Sélection</b>, puis clique la vidéo précise : Take It la surligne et l'extrait.</p>
+            <p>Les pop-ups s'ouvrent dans une fenêtre Take It ; le blocage se règle dans Réglages → Extraction guidée.</p>
+            <p>Les cookies de cette session sont transmis au téléchargement.</p>
+          </div>
+        </div></body></html>
+        """
+        webView?.loadHTMLString(html, baseURL: nil)
+        address = ""
+        pageTitle = "Navigateur guidé"
+        notify()
+    }
+
+    func load(_ raw: String) {
+        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        if !text.contains("://") { text = "https://" + text }
+        guard let url = URL(string: text), url.host != nil else {
+            statusNote = "URL invalide"
+            notify()
+            return
+        }
+        address = url.absoluteString
+        webView?.load(URLRequest(url: url))
+        notify()
+    }
+
+    func reload() { webView?.reload() }
+    func goBack() { webView?.goBack() }
+    func goForward() { webView?.goForward() }
+
+    func addCurrentPage() {
+        guard let webView, let pageURL = webView.url?.absoluteString else { return }
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            let header = CookieJar.header(for: pageURL, cookies: cookies)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let id = self.store.enqueue(url: pageURL,
+                                            pageURL: pageURL,
+                                            pageTitle: self.pageTitle,
+                                            cookie: header.isEmpty ? nil : header,
+                                            userAgent: self.store.settings.userAgent)
+                self.statusNote = id == nil ? "Cette page n'a pas pu être ajoutée." : "Page ajoutée à la file."
+                if id != nil {
+                    let detail = self.pageTitle.isEmpty
+                        ? (URL(string: pageURL)?.host ?? pageURL)
+                        : self.pageTitle
+                    self.onQueued?(.page(title: detail))
+                }
+                self.notify()
+            }
+        }
+    }
+
+    func download(_ candidate: MediaCandidate) {
+        guard let webView else { return }
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            let header = CookieJar.header(for: candidate.url, cookies: cookies)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                let id = self.store.enqueue(url: candidate.url,
+                                            pageURL: candidate.page,
+                                            pageTitle: candidate.pageTitle,
+                                            referer: candidate.page,
+                                            cookie: header.isEmpty ? nil : header,
+                                            userAgent: self.store.settings.userAgent)
+                self.statusNote = id == nil
+                    ? "Ce média n'a pas pu être ajouté à la file."
+                    : "Ajouté à la file : \(candidate.fileName)"
+                if id != nil { self.onQueued?(.media(name: candidate.fileName)) }
+                self.notify()
+            }
+        }
+    }
+
+    func copyLink(_ candidate: MediaCandidate) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(candidate.url, forType: .string)
+        statusNote = "Lien copié."
+        notify()
+    }
+
+    /// A media reported from an iframe carries that frame's title: the guided
+    /// page's own title is the one that names the download.
+    static func preferredPageTitle(main: String?, frame: String?) -> String? {
+        if let main = main?.trimmingCharacters(in: .whitespacesAndNewlines), !main.isEmpty {
+            return main
+        }
+        if let frame = frame?.trimmingCharacters(in: .whitespacesAndNewlines), !frame.isEmpty {
+            return frame
+        }
+        return nil
+    }
+
+    @discardableResult
+    func addCandidate(url rawURL: String, kind: String, page: String?, pageTitle: String? = nil, note: String?) -> Bool {
+        guard let url = URL(string: rawURL),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            if kind == "pick" {
+                statusNote = "Aucun média téléchargeable sur cet élément. Lance la lecture, puis réessaie."
+                pickMode = false
+                notify()
+            }
+            return false
+        }
+        if let existingIndex = candidates.firstIndex(where: { $0.url == url.absoluteString }) {
+            if kind == "pick" {
+                var picked = candidates.remove(at: existingIndex)
+                picked.kind = "pick"
+                if let note, !note.isEmpty { picked.note = note }
+                candidates.insert(picked, at: 0)
+                statusNote = "Média sélectionné : \(picked.fileName)"
+                notify()
+                return true
+            }
+            return false
+        }
+        candidates.insert(MediaCandidate(url: url.absoluteString,
+                                         kind: kind,
+                                         page: page ?? webView?.url?.absoluteString,
+                                         pageTitle: Self.preferredPageTitle(main: webView?.title, frame: pageTitle),
+                                         note: note),
+                          at: 0)
+        notify()
+        return true
+    }
+
+    func clearCandidates() {
+        candidates.removeAll()
+        statusNote = "Liste vidée."
+        notify()
+    }
+
+    func noteBlockedPopup(_ rawURL: String?, page: String? = nil) {
+        let name = rawURL.flatMap { value -> String? in
+            guard let url = URL(string: value),
+                  url.scheme?.lowercased().hasPrefix("http") == true else { return nil }
+            let last = url.lastPathComponent
+            return last.isEmpty ? nil : last
+        }
+        statusNote = name.map { "Pop-up bloqué : \($0). Autorise les pop-ups dans Réglages → Extraction guidée." }
+            ?? "Pop-up bloqué. Autorise les pop-ups dans Réglages → Extraction guidée."
+        if let rawURL, EngineHint.kind(of: rawURL) != .unknown {
+            let added = addCandidate(url: rawURL, kind: "popup", page: page ?? webView?.url?.absoluteString, note: "pop-up bloqué")
+            if !added { notify() }
+        } else {
+            notify()
+        }
+    }
+
+    func notePopupLimit() {
+        statusNote = "Limite de \(PopupWindowController.maximum) pop-ups atteinte. Ferme une fenêtre pop-up pour en ouvrir une autre."
+        notify()
+    }
+
+    func addPopupMedia(url: String, page: String?, pageTitle: String?) {
+        statusNote = "Média de la pop-up ajouté à la liste."
+        let added = addCandidate(url: url, kind: "popup", page: page, pageTitle: pageTitle, note: nil)
+        if !added { notify() }
+    }
+
+    /// Bumped on every main-frame navigation, so the export panel can tell a
+    /// reloaded page from later pictures on the same page.
+    private(set) var imageEpoch = 0
+
+    /// Stable identity of the current document for the picture panel.
+    var imagePageKey: String { "page-\(imageEpoch)" }
+
+    func clearImages() {
+        imageEpoch += 1
+        guard !images.isEmpty else { return }
+        images.removeAll()
+        onImagesChange?()
+    }
+
+    /// A page can advertise hundreds of pictures; the list is capped like the
+    /// media candidates so a gallery page cannot grow without bound.
+    static let maximumImages = 400
+
+    @discardableResult
+    func addImage(url rawURL: String,
+                  page: String?,
+                  width: Int,
+                  height: Int,
+                  alt: String?) -> Bool {
+        guard let url = URL(string: rawURL),
+              let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              !url.absoluteString.isEmpty else { return false }
+        let absolute = url.absoluteString
+        guard !images.contains(where: { $0.url == absolute }) else { return false }
+        images.insert(PageImage(url: absolute,
+                                page: page ?? webView?.url?.absoluteString,
+                                width: max(0, width),
+                                height: max(0, height),
+                                alt: alt?.trimmingCharacters(in: .whitespacesAndNewlines)),
+                      at: 0)
+        if images.count > Self.maximumImages {
+            images.removeLast(images.count - Self.maximumImages)
+        }
+        onImagesChange?()
+        return true
+    }
+
+    func clearSession() {
+        let dataStore = WKWebsiteDataStore.default()
+        dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) { [weak self] in
+            DispatchQueue.main.async {
+                self?.statusNote = "Session du navigateur effacée (cookies, cache, stockage)."
+                self?.notify()
+            }
+        }
+    }
+
+    private func applyPickMode() {
+        webView?.evaluateJavaScript("window.__takeit && window.__takeit.setPick(\(pickMode ? "true" : "false"));")
+    }
+
+    private func notify() {
+        onChange?()
+    }
+
+    struct ProxyInfo {
+        let host: String
+        let port: Int
+        let socks: Bool
+    }
+
+    static func parseProxy(_ raw: String) -> ProxyInfo? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { return nil }
+        let withScheme = text.contains("://") ? text : "http://\(text)"
+        guard let components = URLComponents(string: withScheme), let host = components.host else { return nil }
+        let scheme = components.scheme?.lowercased() ?? "http"
+        let port = components.port ?? (scheme.hasPrefix("socks") ? 1080 : 8080)
+        return ProxyInfo(host: host, port: port, socks: scheme.hasPrefix("socks"))
+    }
+}
+
+extension BrowserModel: WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        if message.name == "takeitimages" {
+            guard let body = message.body as? [String: Any],
+                  let rawURL = body["url"] as? String, !rawURL.isEmpty else { return }
+            addImage(url: rawURL,
+                     page: body["page"] as? String,
+                     width: (body["width"] as? NSNumber)?.intValue ?? 0,
+                     height: (body["height"] as? NSNumber)?.intValue ?? 0,
+                     alt: body["alt"] as? String)
+            return
+        }
+        guard message.name == "takeit", let body = message.body as? [String: Any] else { return }
+        let kind = body["kind"] as? String ?? "network"
+        let rawURL = body["url"] as? String ?? ""
+        let page = body["page"] as? String
+        let pageTitle = body["pageTitle"] as? String
+        let note = (body["extra"] as? [String: Any])?["text"] as? String
+
+        if rawURL.isEmpty {
+            if kind == "pick" {
+                statusNote = "Aucun média sur cet élément. Essaie de lancer la lecture puis de cliquer la vidéo."
+                pickMode = false
+                notify()
+            }
+            return
+        }
+        if kind == "pick" {
+            pickMode = false
+            statusNote = "Média sélectionné : \(URL(string: rawURL)?.lastPathComponent ?? rawURL)"
+        }
+        addCandidate(url: rawURL, kind: kind, page: page, pageTitle: pageTitle, note: note)
+    }
+}
+
+extension BrowserModel: WKNavigationDelegate {
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        isLoading = true
+        progress = 0.15
+        // The picture panel follows the page: a new document starts with none.
+        clearImages()
+        notify()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        progress = 0.6
+        applyPickMode()
+        notify()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isLoading = false
+        progress = 1
+        if let current = webView.url, current.scheme != "about" {
+            address = current.absoluteString
+        }
+        pageTitle = webView.title ?? ""
+        canGoBack = webView.canGoBack
+        canGoForward = webView.canGoForward
+        webView.evaluateJavaScript("window.__takeit && window.__takeit.scan && window.__takeit.scan();")
+        applyPickMode()
+        notify()
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        isLoading = false
+        statusNote = error.localizedDescription
+        notify()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        isLoading = false
+        statusNote = error.localizedDescription
+        notify()
+    }
+
+    func webView(_ webView: WKWebView,
+                 didReceive challenge: URLAuthenticationChallenge,
+                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        WebAuthentication.handle(challenge, in: webView,
+                                 proxyURL: store.settings.proxyURL,
+                                 insecureTLS: store.settings.insecureTLS,
+                                 completionHandler: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = navigationAction.request.url,
+           navigationAction.navigationType == .linkActivated,
+           EngineHint.kind(of: url.absoluteString) != .unknown {
+            addCandidate(url: url.absoluteString, kind: "navigation", page: webView.url?.absoluteString, note: nil)
+            statusNote = "Lien média intercepté et ajouté à la liste."
+            notify()
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView,
+                 decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if navigationResponse.canShowMIMEType == false,
+           let url = navigationResponse.response.url {
+            addCandidate(url: url.absoluteString, kind: "navigation", page: webView.url?.absoluteString, note: nil)
+        }
+        decisionHandler(.allow)
+    }
+}
+
+extension BrowserModel: WKUIDelegate {
+    func webView(_ webView: WKWebView,
+                 createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        return PopupPolicy.handle(webView: webView,
+                                  configuration: configuration,
+                                  navigationAction: navigationAction,
+                                  open: popupHandler)
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        WebDialogs.alert(message: message, in: webView, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        WebDialogs.confirm(message: message, in: webView, completion: completionHandler)
+    }
+
+    func webView(_ webView: WKWebView,
+                 runJavaScriptTextInputPanelWithPrompt prompt: String,
+                 defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (String?) -> Void) {
+        WebDialogs.prompt(prompt, defaultText: defaultText, in: webView, completion: completionHandler)
+    }
+}
+
+// MARK: - Cookie helpers
+
+enum CookieJar {
+    static func header(for urlString: String, cookies: [HTTPCookie]) -> String {
+        guard let url = URL(string: urlString), let host = url.host?.lowercased() else { return "" }
+        let path = url.path.isEmpty ? "/" : url.path
+        let secure = url.scheme?.lowercased() == "https"
+        let now = Date()
+        var selected: [String: HTTPCookie] = [:]
+        for cookie in cookies {
+            let domain = cookie.domain.lowercased().hasPrefix(".")
+                ? String(cookie.domain.lowercased().dropFirst())
+                : cookie.domain.lowercased()
+            guard host == domain || host.hasSuffix("." + domain) else { continue }
+            if cookie.isSecure && !secure { continue }
+            guard matches(path: path, cookiePath: cookie.path) else { continue }
+            if let expires = cookie.expiresDate, expires <= now { continue }
+            if let existing = selected[cookie.name], existing.path.count >= cookie.path.count { continue }
+            selected[cookie.name] = cookie
+        }
+        return selected.values
+            .sorted { $0.name < $1.name }
+            .map { "\($0.name)=\($0.value)" }
+            .joined(separator: "; ")
+    }
+
+    /// RFC 6265 path match: same path, or a prefix ending on a path boundary.
+    static func matches(path: String, cookiePath: String) -> Bool {
+        guard !cookiePath.isEmpty else { return true }
+        if path == cookiePath { return true }
+        guard path.hasPrefix(cookiePath) else { return false }
+        return cookiePath.hasSuffix("/") || path.dropFirst(cookiePath.count).first == "/"
+    }
+}
+
+// MARK: - Window controller
+
+final class GuidedBrowserController: NSObject, NSWindowDelegate {
+    static let shared = GuidedBrowserController()
+
+    private var window: NSWindow?
+    private var model: BrowserModel?
+    private var didLoadStartPage = false
+    private var webView: WKWebView?
+    private var popups: [PopupWindowController] = []
+    private var imageWindow: ImageBrowserWindowController?
+    private var isClosing = false
+    /// Smoke tests drive the pop-up policy through this override so they never
+    /// rewrite the user's saved settings.
+    var popupBlockingOverride: Bool?
+
+    private let topBar = GuidedTopBar()
+    private let statusBar = GuidedStatusBar()
+    private let sidebar = GuidedSidebar()
+
+    func show(initialURL: String? = nil) {
+        if window == nil {
+            buildWindow()
+        }
+        if let initialURL {
+            topBar.addressField.stringValue = initialURL
+            model?.load(initialURL)
+        } else if !didLoadStartPage {
+            didLoadStartPage = true
+            model?.loadStartPage()
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
+    }
+
+    private func buildWindow() {
+        isClosing = false
+        let model = BrowserModel()
+        self.model = model
+        model.popupHandler = { [weak self] configuration, request, opener, userInitiated in
+            self?.makePopup(configuration: configuration, request: request,
+                            opener: opener, userInitiated: userInitiated)
+        }
+        model.onQueued = { [weak self] notice in
+            switch notice {
+            case .media(let name):
+                LaunchToast.showDownloadStarted(in: self?.window, detail: name)
+            case .page(let title):
+                LaunchToast.showPageQueued(in: self?.window, detail: title)
+            }
+        }
+
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered,
+                              defer: false)
+        window.title = "Extraction guidée — Take It"
+        window.minSize = NSSize(width: 900, height: 560)
+        // ARC owns this window; AppKit must not release it again on close.
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1180, height: 800))
+        window.center()
+        window.delegate = self
+        self.window = window
+
+        let webView = model.makeWebView()
+        self.webView = webView
+
+        // Top bar
+        topBar.backButton.target = self
+        topBar.backButton.action = #selector(goBack)
+        topBar.forwardButton.target = self
+        topBar.forwardButton.action = #selector(goForward)
+        topBar.reloadButton.target = self
+        topBar.reloadButton.action = #selector(reload)
+        topBar.addressField.target = self
+        topBar.addressField.action = #selector(openAddress)
+        topBar.openButton.target = self
+        topBar.openButton.action = #selector(openAddress)
+        topBar.pageButton.target = self
+        topBar.pageButton.action = #selector(addCurrentPage)
+        topBar.pickButton.target = self
+        topBar.pickButton.action = #selector(togglePick)
+        topBar.imagesButton.target = self
+        topBar.imagesButton.action = #selector(openImages)
+
+        // Candidate sidebar
+        sidebar.onDownload = { [weak self] candidate in self?.model?.download(candidate) }
+        sidebar.onCopy = { [weak self] candidate in self?.model?.copyLink(candidate) }
+        sidebar.onClearSession = { [weak self] in self?.model?.clearSession() }
+        sidebar.onClearList = { [weak self] in self?.model?.clearCandidates() }
+
+        let divider = NSBox()
+        divider.boxType = .separator
+        divider.translatesAutoresizingMaskIntoConstraints = false
+
+        // Frame-based layout: deterministic, independent of Auto Layout fitting sizes.
+        let topBar = self.topBar
+        let statusBar = self.statusBar
+        let sidebar = self.sidebar
+        let content = GuidedContentView(frame: NSRect(x: 0, y: 0, width: 1180, height: 800))
+        content.autoresizingMask = [.width, .height]
+        content.topBar = topBar
+        content.statusBar = statusBar
+        content.sidebar = sidebar
+        content.divider = divider
+        content.webView = webView
+        content.addSubview(topBar)
+        content.addSubview(webView)
+        content.addSubview(divider)
+        content.addSubview(sidebar)
+        content.addSubview(statusBar)
+        window.contentView = content
+        content.needsLayout = true
+
+        model.onChange = { [weak self] in self?.refresh() }
+        // Pictures arrive in bursts while the page loads: the panel coalesces them.
+        model.onImagesChange = { [weak self] in
+            self?.refreshImageBadge()
+            self?.imageWindow?.scheduleRefresh()
+        }
+        refresh()
+        window.setContentSize(NSSize(width: 1180, height: 800))
+        window.center()
+    }
+
+    private func refresh() {
+        guard let model else { return }
+        if topBar.addressField.currentEditor() == nil {
+            topBar.addressField.stringValue = model.address
+        }
+        topBar.backButton.isEnabled = model.canGoBack
+        topBar.forwardButton.isEnabled = model.canGoForward
+        topBar.pickButton.state = model.pickMode ? .on : .off
+        statusBar.label.stringValue = model.statusNote.isEmpty ? model.pageTitle : model.statusNote
+        if model.isLoading {
+            statusBar.spinner.startAnimation(nil)
+        } else {
+            statusBar.spinner.stopAnimation(nil)
+        }
+        sidebar.countLabel.stringValue = "\(model.candidates.count)"
+        sidebar.candidates = model.candidates
+        refreshImageBadge()
+    }
+
+    /// The picture button carries its own count, even while the panel is closed.
+    private func refreshImageBadge() {
+        let count = model?.images.count ?? 0
+        let button = topBar.imagesButton
+        topBar.setImageCount(count)
+        let noun = count > 1 ? "images détectées" : "image détectée"
+        button.toolTip = count == 0
+            ? "Images de la page (export)"
+            : "Images de la page — \(count) \(noun)"
+        button.setAccessibilityLabel(count == 0
+            ? "Images de la page"
+            : "Images de la page, \(count) \(noun)")
+    }
+
+    @objc private func goBack() { model?.goBack() }
+    @objc private func goForward() { model?.goForward() }
+    @objc private func reload() { model?.reload() }
+    @objc private func openAddress() { model?.load(topBar.addressField.stringValue) }
+    @objc private func togglePick() { model?.pickMode = topBar.pickButton.state == .on }
+    @objc private func addCurrentPage() { model?.addCurrentPage() }
+
+    /// Opens the export panel listing every picture found in the page.
+    @objc private func openImages() {
+        if imageWindow == nil {
+            let controller = ImageBrowserWindowController()
+            controller.imagesProvider = { [weak self] in self?.model?.images ?? [] }
+            controller.pageProvider = { [weak self] in
+                guard let model = self?.model else { return nil }
+                // Only a navigation restarts the picture selection. The address
+                // can settle after the first refresh (redirect, HTML base URL);
+                // that must not reset the boxes the user just unchecked.
+                return model.imagePageKey
+            }
+            controller.rescanHandler = { [weak self] in self?.rescanImages() }
+            controller.cookiesProvider = { [weak self] completion in
+                guard let webView = self?.webView else {
+                    completion([])
+                    return
+                }
+                webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+                    completion(cookies)
+                }
+            }
+            imageWindow = controller
+        }
+        imageWindow?.show()
+    }
+
+    private func rescanImages() {
+        webView?.evaluateJavaScript("window.__takeit && window.__takeit.scan && window.__takeit.scan();",
+                                   completionHandler: nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        isClosing = true
+        model?.onChange = nil
+        model?.onImagesChange = nil
+        model?.popupHandler = nil
+        model?.onQueued = nil
+        imageWindow?.close()
+        imageWindow = nil
+        let allPopups = popups
+        popups.removeAll()
+        for popup in allPopups {
+            popup.onPopup = nil
+            popup.onMedia = nil
+            popup.onClose = nil
+            popup.close()
+        }
+        window = nil
+        model = nil
+        webView = nil
+        // A reopened window must show the start page, not a blank web view.
+        didLoadStartPage = false
+    }
+
+    // MARK: Pop-ups
+
+    private func makePopup(configuration: WKWebViewConfiguration,
+                           request: URLRequest,
+                           opener: URL?,
+                           userInitiated: Bool) -> WKWebView? {
+        guard !isClosing else { return nil }
+        let settings = DownloadStore.shared.settings
+        // A media URL opened directly needs no window: put it in the list first,
+        // even when pop-ups are blocked or the window limit is reached.
+        if let url = request.url, EngineHint.kind(of: url.absoluteString) != .unknown {
+            model?.addPopupMedia(url: url.absoluteString,
+                                 page: opener?.absoluteString,
+                                 pageTitle: model?.pageTitle)
+            return nil
+        }
+        // A link the user clicked is navigation, not an unwanted pop-up.
+        if !userInitiated && (popupBlockingOverride ?? settings.blockPopups) {
+            model?.noteBlockedPopup(request.url?.absoluteString,
+                                    page: opener?.absoluteString)
+            return nil
+        }
+        guard popups.count < PopupWindowController.maximum else {
+            model?.notePopupLimit()
+            return nil
+        }
+        let popup = PopupWindowController(configuration: configuration,
+                                          userAgent: settings.userAgent,
+                                          userInitiated: userInitiated,
+                                          proxyURL: settings.proxyURL,
+                                          insecureTLS: settings.insecureTLS)
+        popup.onPopup = { [weak self] configuration, request, opener, userInitiated in
+            self?.makePopup(configuration: configuration, request: request,
+                            opener: opener, userInitiated: userInitiated)
+        }
+        popup.onMedia = { [weak self, weak popup] mediaURL, page in
+            self?.model?.addPopupMedia(url: mediaURL, page: page,
+                                       pageTitle: popup?.webView.title)
+        }
+        popup.onClose = { [weak self, weak popup] in
+            DispatchQueue.main.async {
+                guard let self, let popup else { return }
+                self.popups.removeAll { $0 === popup }
+            }
+        }
+        popups.append(popup)
+        popup.show()
+        return popup.webView
+    }
+
+    // MARK: Diagnostics
+
+    func debugLoad(html: String) {
+        if window == nil { buildWindow() }
+        model?.webView?.stopLoading()
+        model?.webView?.loadHTMLString(html, baseURL: URL(string: "https://example.com"))
+    }
+
+    func debugCloseWindow() {
+        window?.close()
+    }
+
+    func debugWindowVisible() -> Bool {
+        window?.isVisible == true
+    }
+
+    func debugCandidates() -> [MediaCandidate] {
+        model?.candidates ?? []
+    }
+
+    func debugSimulatePick() {
+        model?.pickMode = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.model?.webView?.evaluateJavaScript("typeof window.__takeit + ':' + (window.__takeit && typeof window.__takeit.setPick) + ':pick=' + (window.__takeit && window.__takeit.pick)") { value, error in
+                print("PICK_SCRIPT \(value ?? "nil") \(error?.localizedDescription ?? "")")
+            }
+            self?.model?.webView?.evaluateJavaScript("""
+            (function () {
+              if (window.__takeit) window.__takeit.setPick(true);
+              var video = document.querySelector('video');
+              if (!video) return 'no-video';
+              video.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+              return 'clicked';
+            })();
+            """) { _, _ in }
+        }
+    }
+
+    func debugStatus() -> String {
+        "pick=\(model?.pickMode ?? false) note=\(model?.statusNote ?? "")"
+    }
+
+    func debugAddress() -> String { model?.address ?? "" }
+    func debugTitle() -> String { model?.pageTitle ?? "" }
+
+    func debugRun(_ script: String) {
+        model?.webView?.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    func debugPopupCount() -> Int { popups.count }
+
+    func debugPopupURL() -> String { popups.first?.webView.url?.absoluteString ?? "" }
+
+    func debugPopupFinishedLoading() -> Bool { popups.first?.didFinishLoading == true }
+
+    func debugPopupIsKey() -> Bool { popups.first?.window?.isKeyWindow == true }
+
+    func debugPopupEvaluate(_ script: String, completion: @escaping (Any?) -> Void) {
+        guard let popup = popups.first else {
+            completion(nil)
+            return
+        }
+        popup.webView.evaluateJavaScript(script) { value, _ in completion(value) }
+    }
+
+    /// Adds a media element from inside the pop-up page: the injected sniffer,
+    /// not the test, must report it to the candidate list.
+    func debugPopupInjectVideo() {
+        popups.first?.webView.evaluateJavaScript("""
+        (function () {
+          var video = document.createElement('video');
+          video.src = 'https://example.com/media/popup-test.mp4';
+          document.body.appendChild(video);
+        })();
+        """, completionHandler: nil)
+    }
+
+    func debugHasCandidate(_ suffix: String) -> Bool {
+        model?.candidates.contains { $0.url.hasSuffix(suffix) } ?? false
+    }
+
+    func debugPopupLoadMedia() {
+        popups.first?.webView.load(URLRequest(url: URL(string: "https://example.com/media/direct-popup.mp4")!))
+    }
+
+    func debugClosePopups() {
+        let allPopups = popups
+        for popup in allPopups {
+            popup.onPopup = nil
+            popup.onMedia = nil
+            popup.close()
+        }
+    }
+
+    /// Observed on the real windows, not on the bookkeeping array: a pop-up
+    /// that stayed on screen after its controller vanished still counts.
+    func debugPopupVisibleCount() -> Int {
+        NSApp.windows.filter {
+            $0.identifier == PopupWindowController.identifier && $0.isVisible
+        }.count
+    }
+
+    // MARK: Image panel diagnostics
+
+    func debugImageCount() -> Int { model?.images.count ?? 0 }
+
+    func debugImageURLs() -> [String] { model?.images.map(\.url) ?? [] }
+
+    func debugClickImagesButton() { topBar.imagesButton.performClick(nil) }
+
+    func debugImagesButtonBadge() -> Int { topBar.imageCount }
+
+    func debugImagesCountVisible() -> Bool { !topBar.imagesCount.isHidden }
+
+    func debugImagesButtonTooltip() -> String { topBar.imagesButton.toolTip ?? "" }
+
+    func debugToastVisible() -> Bool { LaunchToast.visible(in: window) != nil }
+
+    func debugToastTitle() -> String { LaunchToast.visible(in: window)?.titleText ?? "" }
+
+    func debugClickFirstCandidateDownload() {
+        guard sidebar.table.numberOfRows > 0,
+              let row = sidebar.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? CandidateRowView else { return }
+        row.debugClickDownload()
+    }
+
+    func debugCandidateDownloadVisible() -> Bool {
+        guard sidebar.table.numberOfRows > 0,
+              let row = sidebar.table.view(atColumn: 0, row: 0, makeIfNecessary: true) as? CandidateRowView else { return false }
+        let frame = row.debugDownloadFrame
+        guard frame.width > 1, frame.height > 1, row.bounds.contains(frame),
+              let window = row.window else { return false }
+        return row.debugDownloadHitTestable(in: window)
+    }
+
+    func debugImagesWindowVisible() -> Bool { imageWindow?.window?.isVisible == true }
+
+    func debugImageTileCount() -> Int { imageWindow?.debugTileCount ?? 0 }
+
+    func debugImageSelectedCount() -> Int { imageWindow?.debugSelectedCount ?? 0 }
+
+    func debugImageThumbnailCount() -> Int { imageWindow?.debugThumbnailCount ?? 0 }
+
+    func debugImageDownloadButtonTitle() -> String { imageWindow?.debugDownloadButtonTitle ?? "" }
+
+    func debugImageDownloadSummary() -> String { imageWindow?.debugDownloadSummary ?? "" }
+
+    func debugImageIsDownloading() -> Bool { imageWindow?.debugIsDownloading ?? false }
+
+    func debugToggleImageTile(_ suffix: String) { imageWindow?.debugToggleTile(matching: suffix) }
+
+    func debugSetImageDownloadDirectory(_ directory: URL) {
+        imageWindow?.debugSetDownloadDirectory(directory)
+    }
+
+    func debugClickImageDownload() { imageWindow?.debugClickDownload() }
+
+    func debugCloseImagesWindow() { imageWindow?.close() }
+
+    func debugMetrics() -> String {
+        let windowFrame = window?.frame ?? .zero
+        let contentFrame = window?.contentView?.frame ?? .zero
+        let webFrame = webView?.frame ?? .zero
+        let sideFrame = sidebar.frame
+        let topFrame = topBar.frame
+        let statusFrame = statusBar.frame
+        let addressFrame = topBar.addressField.frame
+        let labelFrame = statusBar.label.frame
+        let rowWidth = sidebar.table.numberOfRows > 0
+            ? (sidebar.table.view(atColumn: 0, row: 0, makeIfNecessary: false)?.frame.width ?? 0)
+            : 0
+        let scrollFrame = sidebar.scroll.frame
+        let tableFrame = sidebar.table.frame
+        let computed = sidebar.table.tableColumns.first?.width ?? 0
+        return "WINDOW \(Int(windowFrame.width))x\(Int(windowFrame.height)) | CONTENT \(Int(contentFrame.width))x\(Int(contentFrame.height)) | TOP \(Int(topFrame.height)) ADDRESS \(Int(addressFrame.width)) | STATUS \(Int(statusFrame.height)) LABEL \(Int(labelFrame.width)) | WEB \(Int(webFrame.width))x\(Int(webFrame.height)) | SIDEBAR \(Int(sideFrame.width))x\(Int(sideFrame.height)) ROW \(Int(rowWidth)) SCROLL \(Int(scrollFrame.width)) TABLE \(Int(tableFrame.width)) COL \(Int(computed))"
+    }
+
+}
+
+// MARK: - Guided chrome
+
+final class GuidedTopBar: NSView {
+    let backButton = ClosureButton(symbol: "chevron.left") {}
+    let forwardButton = ClosureButton(symbol: "chevron.right") {}
+    let reloadButton = ClosureButton(symbol: "arrow.clockwise") {}
+    let addressField = NSTextField()
+    let openButton = ClosureButton(title: "Ouvrir") {}
+    let pickButton = NSButton(title: "Sélection", target: nil, action: nil)
+    let imagesButton = ClosureButton(symbol: "photo.on.rectangle",
+                                     tooltip: "Images de la page (export)") {}
+    /// The little count pill next to the picture icon.
+    let imagesCount = NSTextField(labelWithString: "")
+    private(set) var imageCount = 0
+    let pageButton = ClosureButton(title: "Page +") {}
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        addressField.placeholderString = "Colle l'adresse de la page (captcha, login, vidéo…)"
+        addressField.font = .systemFont(ofSize: 12)
+        addressField.lineBreakMode = .byTruncatingTail
+
+        for button in [backButton, forwardButton, reloadButton] {
+            button.controlSize = .small
+        }
+        openButton.controlSize = .small
+        openButton.font = .systemFont(ofSize: 11)
+        pageButton.controlSize = .small
+        pageButton.font = .systemFont(ofSize: 11)
+        pageButton.toolTip = "Ajouter l'URL de la page à la file de téléchargement"
+
+        imagesCount.font = .monospacedDigitSystemFont(ofSize: 9, weight: .bold)
+        imagesCount.alignment = .center
+        imagesCount.textColor = .white
+        imagesCount.wantsLayer = true
+        imagesCount.layer?.cornerRadius = 7
+        imagesCount.layer?.masksToBounds = true
+        imagesCount.isHidden = true
+        // The button's accessibility label already announces the count.
+        imagesCount.setAccessibilityElement(false)
+
+        pickButton.setButtonType(.pushOnPushOff)
+        pickButton.bezelStyle = .rounded
+        pickButton.controlSize = .small
+        pickButton.font = .systemFont(ofSize: 11)
+        pickButton.toolTip = "Clique un élément de la page pour en extraire le média"
+
+        for view in [backButton, forwardButton, reloadButton, addressField,
+                     openButton, imagesButton, imagesCount, pickButton, pageButton] as [NSView] {
+            addSubview(view)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let controlHeight: CGFloat = 24
+        let y = (bounds.height - controlHeight) / 2
+        var x: CGFloat = 10
+        for button in [backButton, forwardButton, reloadButton] {
+            button.frame = NSRect(x: x, y: y, width: 28, height: controlHeight)
+            x += 28 + 4
+        }
+        x += 4
+
+        let gap: CGFloat = 6
+        var right = bounds.width - 10
+        let pageWidth: CGFloat = 64
+        pageButton.frame = NSRect(x: right - pageWidth, y: y, width: pageWidth, height: controlHeight)
+        right -= pageWidth + gap
+        let pickWidth: CGFloat = 84
+        pickButton.frame = NSRect(x: right - pickWidth, y: y, width: pickWidth, height: controlHeight)
+        right -= pickWidth + gap
+        let imagesWidth: CGFloat = 28
+        let countWidth = imagesCount.isHidden ? 0 : imageCountWidth()
+        let imagesGroup = imagesWidth + (countWidth > 0 ? 4 + countWidth : 0)
+        imagesButton.frame = NSRect(x: right - imagesGroup, y: y, width: imagesWidth, height: controlHeight)
+        if countWidth > 0 {
+            imagesCount.frame = NSRect(x: right - countWidth,
+                                       y: y + (controlHeight - 14) / 2,
+                                       width: countWidth, height: 14)
+        } else {
+            imagesCount.frame = .zero
+        }
+        right -= imagesGroup + gap
+        let openWidth: CGFloat = 62
+        openButton.frame = NSRect(x: right - openWidth, y: y, width: openWidth, height: controlHeight)
+        right -= openWidth + gap
+
+        addressField.frame = NSRect(x: x, y: y, width: max(140, right - x), height: controlHeight)
+    }
+
+    private func imageCountWidth() -> CGFloat {
+        let text = imagesCount.stringValue as NSString
+        let font = imagesCount.font ?? NSFont.systemFont(ofSize: 9, weight: .bold)
+        return max(18, ceil(text.size(withAttributes: [.font: font]).width) + 9)
+    }
+
+    /// Shows the detected picture count right next to the icon, with a pop
+    /// when it grows. Zero hides the pill entirely.
+    func setImageCount(_ count: Int) {
+        let changed = count != imageCount
+        imageCount = count
+        imagesCount.stringValue = count > 99 ? "99+" : "\(count)"
+        imagesCount.isHidden = count == 0
+        let accent = NSColor.controlAccentColor
+        imagesCount.layer?.backgroundColor = accent.cgColor
+        if let rgb = accent.usingColorSpace(.sRGB) {
+            let luminance = 0.2126 * rgb.redComponent
+                + 0.7152 * rgb.greenComponent
+                + 0.0722 * rgb.blueComponent
+            imagesCount.textColor = luminance > 0.65 ? .black : .white
+        }
+        if changed, count > 0,
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+           let layer = imagesCount.layer {
+            let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+            pop.values = [0.65, 1.12, 1.0]
+            pop.keyTimes = [0, 0.6, 1]
+            pop.duration = 0.28
+            pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            layer.add(pop, forKey: "count-pop")
+        }
+        needsLayout = true
+    }
+}
+
+final class GuidedStatusBar: NSView {
+    let spinner = NSProgressIndicator()
+    let label = NSTextField(labelWithString: "")
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        label.font = .systemFont(ofSize: 11)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingTail
+        addSubview(spinner)
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        spinner.frame = NSRect(x: 12, y: (bounds.height - 14) / 2, width: 14, height: 14)
+        label.frame = NSRect(x: 32, y: (bounds.height - 16) / 2, width: max(0, bounds.width - 42), height: 16)
+    }
+}
+
+final class GuidedSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
+    let table = NSTableView()
+    let scroll = FitScrollView()
+    let countLabel = NSTextField(labelWithString: "0")
+
+    private let titleLabel = NSTextField(labelWithString: "Médias détectés")
+    private let hint = NSTextField(wrappingLabelWithString:
+        "Connecte-toi, résous le captcha, lance la lecture, puis choisis le média ici. « Sélection » surligne les éléments cliquables.")
+    private let sessionButton = ClosureButton(title: "Effacer la session") {}
+    private let clearButton = ClosureButton(title: "Vider la liste") {}
+
+    var candidates: [MediaCandidate] = [] {
+        didSet { if oldValue != candidates { table.reloadData() } }
+    }
+    var onDownload: ((MediaCandidate) -> Void)?
+    var onCopy: ((MediaCandidate) -> Void)?
+    var onClearSession: (() -> Void)?
+    var onClearList: (() -> Void)?
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        countLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        countLabel.textColor = .secondaryLabelColor
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = .secondaryLabelColor
+        hint.maximumNumberOfLines = 4
+
+        sessionButton.controlSize = .small
+        sessionButton.font = .systemFont(ofSize: 11)
+        sessionButton.toolTip = "Supprime cookies, cache et stockage du navigateur intégré"
+        sessionButton.target = self
+        sessionButton.action = #selector(clearSession)
+        clearButton.controlSize = .small
+        clearButton.font = .systemFont(ofSize: 11)
+        clearButton.target = self
+        clearButton.action = #selector(clearList)
+
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("candidate"))
+        column.resizingMask = .autoresizingMask
+        table.addTableColumn(column)
+        table.headerView = nil
+        table.rowHeight = 46
+        table.dataSource = self
+        table.delegate = self
+        table.backgroundColor = .clear
+        table.selectionHighlightStyle = .none
+        table.usesAlternatingRowBackgroundColors = false
+
+        scroll.documentView = table
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+
+        for view in [titleLabel, countLabel, hint, scroll, sessionButton, clearButton] as [NSView] {
+            addSubview(view)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let width = bounds.width
+        let height = bounds.height
+        titleLabel.frame = NSRect(x: 12, y: 8, width: max(0, width - 80), height: 18)
+        countLabel.frame = NSRect(x: width - 56, y: 8, width: 44, height: 18)
+        hint.frame = NSRect(x: 12, y: 30, width: max(0, width - 24), height: 56)
+
+        let buttonHeight: CGFloat = 22
+        let bottomY = height - 12 - buttonHeight
+        sessionButton.frame = NSRect(x: 12, y: bottomY, width: 128, height: buttonHeight)
+        clearButton.frame = NSRect(x: 148, y: bottomY, width: 108, height: buttonHeight)
+
+        let listTop: CGFloat = 94
+        let listHeight = max(0, bottomY - 8 - listTop)
+        scroll.frame = NSRect(x: 12, y: listTop, width: max(0, width - 24), height: listHeight)
+        if table.frame.width != scroll.contentSize.width {
+            var frame = table.frame
+            frame.size.width = scroll.contentSize.width
+            table.frame = frame
+        }
+        table.tableColumns.first?.width = max(120, scroll.contentSize.width)
+    }
+
+    @objc private func clearSession() { onClearSession?() }
+    @objc private func clearList() { onClearList?() }
+
+    func numberOfRows(in tableView: NSTableView) -> Int {
+        candidates.count
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
+        guard row < candidates.count else { return nil }
+        let candidate = candidates[row]
+        let view = CandidateRowView()
+        view.configure(candidate: candidate) { [weak self] in
+            self?.onDownload?(candidate)
+        } copy: { [weak self] in
+            self?.onCopy?(candidate)
+        }
+        return view
+    }
+}
+
+// MARK: - Window content layout
+
+final class GuidedContentView: NSView {
+    weak var topBar: NSView?
+    weak var statusBar: NSView?
+    weak var sidebar: NSView?
+    weak var divider: NSView?
+    weak var webView: NSView?
+
+    static let topBarHeight: CGFloat = 42
+    static let statusBarHeight: CGFloat = 26
+    static let sidebarWidth: CGFloat = 340
+
+    override var isFlipped: Bool { true }
+
+    override func layout() {
+        super.layout()
+        let bounds = self.bounds
+        let topHeight = Self.topBarHeight
+        let statusHeight = Self.statusBarHeight
+        let sideWidth = min(Self.sidebarWidth, max(280, bounds.width * 0.4))
+        let contentHeight = max(0, bounds.height - topHeight - statusHeight)
+
+        topBar?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: topHeight)
+        statusBar?.frame = NSRect(x: 0, y: bounds.height - statusHeight,
+                                  width: bounds.width, height: statusHeight)
+        sidebar?.frame = NSRect(x: bounds.width - sideWidth, y: topHeight,
+                                width: sideWidth, height: contentHeight)
+        divider?.frame = NSRect(x: bounds.width - sideWidth - 1, y: topHeight,
+                                width: 1, height: contentHeight)
+        webView?.frame = NSRect(x: 0, y: topHeight,
+                                width: max(0, bounds.width - sideWidth - 1), height: contentHeight)
+    }
+}
+
+// MARK: - Candidate row
+
+final class FitScrollView: NSScrollView {
+    override func layout() {
+        super.layout()
+        guard let table = documentView as? NSTableView else { return }
+        var frame = table.frame
+        frame.size.width = contentSize.width
+        table.frame = frame
+        table.tableColumns.first?.width = max(160, contentSize.width)
+    }
+}
+
+final class CandidateRowView: NSView {
+    private let badge = NSTextField(labelWithString: "")
+    private let nameLabel = NSTextField(labelWithString: "")
+    private let originLabel = NSTextField(labelWithString: "")
+    private let downloadButton = ClosureButton(symbol: "arrow.down.circle", tooltip: "Télécharger") {}
+    private let copyButton = ClosureButton(symbol: "doc.on.doc", tooltip: "Copier le lien") {}
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        badge.font = .systemFont(ofSize: 9, weight: .bold)
+        badge.alignment = .center
+        badge.wantsLayer = true
+        badge.layer?.cornerRadius = 4
+        badge.layer?.masksToBounds = true
+
+        nameLabel.font = .systemFont(ofSize: 12)
+        nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        originLabel.font = .systemFont(ofSize: 10)
+        originLabel.textColor = .tertiaryLabelColor
+        originLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        downloadButton.controlSize = .small
+        downloadButton.font = .systemFont(ofSize: 11, weight: .semibold)
+        copyButton.controlSize = .small
+        copyButton.font = .systemFont(ofSize: 11)
+        downloadButton.setContentHuggingPriority(.required, for: .horizontal)
+        copyButton.setContentHuggingPriority(.required, for: .horizontal)
+
+        let text = NSStackView(views: [nameLabel, originLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 1
+
+        let actions = NSStackView(views: [copyButton, downloadButton])
+        actions.orientation = .horizontal
+        actions.spacing = 6
+
+        let row = NSStackView(views: [badge, text, NSView(), actions])
+        row.orientation = .horizontal
+        row.spacing = 6
+        row.alignment = .centerY
+
+        addSubview(row)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            // Keep the actions clear of the sidebar's overlay scroller.
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 4),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -4),
+            badge.widthAnchor.constraint(equalToConstant: 40),
+            badge.heightAnchor.constraint(equalToConstant: 16)
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Smoke tests must click the control the user actually sees.
+    func debugClickDownload() { downloadButton.performClick(nil) }
+
+    var debugDownloadFrame: NSRect { downloadButton.convert(downloadButton.bounds, to: self) }
+
+    func debugDownloadHitTestable(in window: NSWindow) -> Bool {
+        let point = downloadButton.convert(NSPoint(x: downloadButton.bounds.midX,
+                                                   y: downloadButton.bounds.midY), to: nil)
+        guard let hit = window.contentView?.hitTest(point) else { return false }
+        return hit === downloadButton || hit.isDescendant(of: downloadButton)
+    }
+
+    func configure(candidate: MediaCandidate, download: @escaping () -> Void, copy: @escaping () -> Void) {
+        badge.stringValue = candidate.typeLabel
+        nameLabel.stringValue = candidate.fileName
+        originLabel.stringValue = candidate.originLabel + (candidate.note.map { " · \($0)" } ?? "")
+        badge.textColor = badgeColor(candidate.typeLabel)
+        badge.layer?.backgroundColor = badgeColor(candidate.typeLabel).withAlphaComponent(0.14).cgColor
+        downloadButton.onClick = download
+        copyButton.onClick = copy
+    }
+
+    private func badgeColor(_ label: String) -> NSColor {
+        switch label {
+        case "HLS", "DASH": return .systemOrange
+        case "MP3", "M4A", "AAC", "OGG", "WAV", "FLAC": return .systemPurple
+        default: return .systemBlue
+        }
+    }
+}

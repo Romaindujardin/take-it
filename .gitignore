@@ -1,0 +1,17 @@
+# Build output (recreated by ./build.sh)
+build/
+DerivedData/
+*.dSYM/
+
+# macOS
+.DS_Store
+
+# Xcode user state (the project is built with build.sh, not an Xcode project)
+*.xcuserstate
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
+
+# Local secrets and environment
+.env
+.env.*
+!.env.example
