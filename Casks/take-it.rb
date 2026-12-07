@@ -21,7 +21,10 @@ cask "take-it" do
 
   zap trash: [
     "~/Library/Application Support/Take It",
+    "~/Library/Caches/com.romain.takeit",
+    "~/Library/HTTPStorages/com.romain.takeit",
     "~/Library/Preferences/com.romain.takeit.plist",
+    "~/Library/WebKit/com.romain.takeit",
   ]
 
   caveats <<~EOS

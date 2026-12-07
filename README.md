@@ -41,7 +41,7 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 
 [Latest release](https://github.com/Romaindujardin/take-it/releases/latest) for macOS 13+ on Apple Silicon.
 
-The release is ad-hoc signed and not notarized. On first launch, right-click Take It → **Open**, or use **System Settings → Privacy & Security → Open Anyway**. If you prefer, build from source.
+The release is ad-hoc signed and not notarized. On first launch, right-click Take It → **Open**, or use **System Settings → Privacy & Security → Open Anyway**. Take It does not bundle yt-dlp or ffmpeg: install them with `brew install yt-dlp ffmpeg` (or let the Homebrew cask do it). If you prefer, build from source.
 
 ### Homebrew
 
@@ -77,7 +77,7 @@ cp -R "build/Take It.app" /Applications/
 ## Usage
 
 1. Paste a URL in the main window and press **Download** (or Return).
-2. If the page needs a session, open **Guided extraction** (`⌘⇧B`), sign in, play the media, and pick it from **Detected media**.
+2. If the page needs a session, open **Extraction guidée** (Guided extraction, `⌘⇧B`), sign in, play the media, and pick it from the **Médias détectés** list.
 3. Choose a quality if the extractor exposes several.
 4. Find finished downloads in the queue or the history.
 
@@ -103,11 +103,11 @@ This is a **source-available** license: the code is public, but the Commons Clau
 - [ffmpeg](https://ffmpeg.org) — merging, conversion, HLS/DASH. LGPL or GPL depending on the build.
 - **Swift, AppKit, WebKit** — provided by macOS.
 
-Take It does not bundle yt-dlp or ffmpeg: it looks for a custom path in **Settings → Engines**, then `Contents/Resources/bin`, then `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and `/bin`.
+Take It does not bundle yt-dlp or ffmpeg: it looks for a custom path in **Réglages → Moteurs** (Settings → Engines), then `Contents/Resources/bin`, then `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and `/bin`.
 
 ## Disclaimer
 
-Use Take It for content you have the right to download. Respect site terms and copyright. The project does not bypass DRM, captchas, or access controls. No code or assets from Downie are used.
+Use Take It for content you have the right to download. Respect site terms and copyright. The project does not bypass DRM, captchas, or access controls.
 
 ## Contributing
 
