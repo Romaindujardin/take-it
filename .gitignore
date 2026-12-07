@@ -1,5 +1,6 @@
 # Build output (recreated by ./build.sh)
 build/
+dist/
 DerivedData/
 *.dSYM/
 
