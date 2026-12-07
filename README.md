@@ -28,7 +28,7 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 ## Preview
 
 <p align="center">
-  <img src="docs/screenshots/main.png" width="860" alt="Take It window: a queue with active downloads, a quality choice and finished items">
+  <img src="docs/screenshots/main.png" width="860" alt="Take It window: a queue with active downloads, a quality choice, post-processing and queued items">
 </p>
 
 <table align="center">
@@ -132,7 +132,7 @@ cp -R "build/Take It.app" /Applications/
 - [ ] Audio tracks: pick a language or commentary track; keep every track in MKV.
 - [ ] Metadata and artwork: embed title, artist, cover and chapter markers.
 - [ ] Direct HTTP resume with `Range` requests; yt-dlp `.part` files already resume.
-- [ ] Automatic retry with backoff for transient network and extractor failures.
+- [ ] A tunable retry policy (attempts and backoff) exposed in Settings for transient failures.
 
 ### Workflow
 
@@ -145,7 +145,7 @@ cp -R "build/Take It.app" /Applications/
 - [ ] Per-site presets: quality, container, filename pattern and destination.
 - [ ] Notifications and a menu-bar item with progress; optional Dock badge.
 - [ ] Clipboard watcher that offers a link when one is copied.
-- [ ] Engine diagnostics: detected yt-dlp/ffmpeg versions, paths and a one-click update check.
+- [ ] Engine diagnostics: detected yt-dlp/ffmpeg versions and a one-click update check.
 - [ ] Export a redacted diagnostics log (versions, settings, last error) for bug reports.
 
 ### Platform
