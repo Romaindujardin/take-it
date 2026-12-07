@@ -28,8 +28,23 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 ## Preview
 
 <p align="center">
-  <img src="docs/social.png" width="720" alt="Take It — Prends. Garde. Video downloader">
+  <img src="docs/screenshots/main.png" width="860" alt="Take It window: a queue with active downloads, a quality choice and finished items">
 </p>
+
+<table align="center">
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/guided.png" width="400" alt="Guided extraction: a film page next to the list of detected media">
+      <br><sub><b>Guided extraction</b> — detected media from a page session</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img src="docs/screenshots/images.png" width="400" alt="Page images panel with ten thumbnails, seven of them selected">
+      <br><sub><b>Page images</b> — preview, multi-select, export</sub>
+    </td>
+  </tr>
+</table>
+
+<p align="center"><sub>Screenshots show the real app with a sample queue and a demo film page.</sub></p>
 
 ## Features
 
@@ -101,6 +116,66 @@ cp -R "build/Take It.app" /Applications/
 - **No pause** — cancel and retry instead.
 - **No universal binary** — `arm64` by default; change `TARGET` in `build.sh` for Intel.
 - **No notarization** — the release is ad-hoc signed; Gatekeeper requires the first-launch override.
+
+## Roadmap
+
+1.0.0 covers the single-link workflow end to end: extraction, guided sessions, page images, queue and history, format and quality choice, and the network controls needed on restrictive connections. The list below is the gap analysis for what comes next. Checked items ship today; unchecked items are candidates, not commitments, and there are no dates.
+
+### Core downloads
+
+- [x] Single video and audio downloads through yt-dlp, plus direct files, HLS and DASH.
+- [x] Quality up to 2160p; MP4, MP3, M4A, OPUS, FLAC and WAV, with optional MP4 remux.
+- [x] Persistent queue, 1–6 concurrent downloads, cancel, retry and reveal in Finder.
+- [ ] Playlists and channels: pick a range, skip items, keep a per-playlist folder.
+- [ ] Pause and resume an active download instead of cancelling it.
+- [ ] Subtitles: choose languages, download sidecar files, optionally embed them.
+- [ ] Audio tracks: pick a language or commentary track; keep every track in MKV.
+- [ ] Metadata and artwork: embed title, artist, cover and chapter markers.
+- [ ] Direct HTTP resume with `Range` requests; yt-dlp `.part` files already resume.
+- [ ] Automatic retry with backoff for transient network and extractor failures.
+
+### Workflow
+
+- [x] Guided WebKit extraction with session cookies, media sniffing and click-to-pick.
+- [x] Page images: thumbnails, multi-select and batch export.
+- [x] History kept apart from the queue, with 1/5/15/30-day or indefinite retention.
+- [ ] History tools: search, filter, export CSV/JSON and bulk re-download.
+- [ ] Batch input: paste several URLs, import a text file, or drop a list.
+- [ ] Queue tools: search, filter, drag to reorder, duplicate detection.
+- [ ] Per-site presets: quality, container, filename pattern and destination.
+- [ ] Notifications and a menu-bar item with progress; optional Dock badge.
+- [ ] Clipboard watcher that offers a link when one is copied.
+- [ ] Engine diagnostics: detected yt-dlp/ffmpeg versions, paths and a one-click update check.
+- [ ] Export a redacted diagnostics log (versions, settings, last error) for bug reports.
+
+### Platform
+
+- [x] macOS 13+, Apple Silicon, ad-hoc signed, no telemetry and no update check.
+- [x] Browser cookies, custom User-Agent and headers, HTTP/SOCKS5 proxy, relaxed TLS.
+- [ ] English UI and localization; the interface is French today.
+- [ ] Universal binary (Intel + Apple Silicon) and notarized releases.
+- [ ] Auto-update with Sparkle and a signed appcast.
+- [ ] Shortcuts actions, AppleScript and a small CLI for automation.
+- [ ] Share extension and a Services menu action.
+- [ ] Accessibility audit: VoiceOver labels, keyboard navigation and focus order.
+
+### Exploratory
+
+- [ ] Scheduled downloads and a bandwidth cap.
+- [ ] SponsorBlock segments (opt-in) and chapter splitting.
+- [ ] Live-stream recording with an automatic remux when the stream ends.
+- [ ] Image conversion (WebP, AVIF, HEIC) and size filtering in the export panel.
+- [ ] Post-download conversion presets (codec, container, compression).
+- [ ] Cookie file import (`cookies.txt`) for sites without a browser session.
+- [ ] Test coverage in CI; the current self-test only runs locally.
+
+### Not planned
+
+- **DRM or access-control bypass** — no Widevine, FairPlay, captcha solving or paywall circumvention.
+- **Mac App Store** — sandboxing conflicts with running user-installed yt-dlp and ffmpeg.
+- **Windows or Linux** — the interface is AppKit.
+- **Server-side downloads** — Take It runs locally and has no service.
+- **Bundling yt-dlp and ffmpeg** — licensing, size and update cadence; both stay external.
 
 ## License
 
