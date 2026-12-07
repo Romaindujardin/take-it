@@ -70,7 +70,7 @@ brew install --cask take-it
 
 ### Build from source
 
-Requirements: macOS 13+, Xcode Command Line Tools, `yt-dlp`, `ffmpeg`.
+Requirements: macOS 13+ and the Xcode Command Line Tools. `yt-dlp` and `ffmpeg` are needed to download, not to build.
 
 ```bash
 git clone https://github.com/Romaindujardin/take-it.git
