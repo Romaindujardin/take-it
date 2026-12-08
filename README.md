@@ -38,7 +38,7 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 
 <p align="center"><sub><b>Guided extraction</b> — detected media from a page session &nbsp;·&nbsp; <b>Page images</b> — preview, multi-select, export</sub></p>
 
-<p align="center"><sub>Screenshots show the real app with a sample queue and a demo film page.</sub></p>
+<p align="center"><sub>Screenshots show the real app with a sample download and a demo film page.</sub></p>
 
 ## Features
 
@@ -113,7 +113,7 @@ cp -R "build/Take It.app" /Applications/
 
 ## Roadmap
 
-1.0.0 covers the single-link workflow end to end: extraction, guided sessions, page images, queue and history, format and quality choice, and the network controls needed on restrictive connections. The list below is the gap analysis for what comes next. Checked items ship today; unchecked items are candidates, not commitments, and there are no dates.
+1.1.0 covers the single-link workflow end to end: extraction, guided sessions, page images, queue and history, format and quality choice, and the network controls needed on restrictive connections. The list below is the gap analysis for what comes next. Checked items ship today; unchecked items are candidates, not commitments, and there are no dates.
 
 ### Core downloads
 

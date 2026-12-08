@@ -280,6 +280,12 @@ enum SelfTest {
         if let demo = ProcessInfo.processInfo.environment["TAKEIT_SCREENSHOT_DEMO"],
            !demo.isEmpty {
             guided.show(initialURL: demo)
+            // Off-screen windows do not paint their WKWebView; bring the real
+            // window onto the screen for the README capture.
+            if let window = guided.windowForTesting {
+                window.setFrameOrigin(NSPoint(x: 120, y: 80))
+                window.orderFrontRegardless()
+            }
         } else {
             guided.show()
         }

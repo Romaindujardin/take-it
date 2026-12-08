@@ -684,6 +684,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if failed {
                 failSmoke()
             }
+            // Screenshot helper: keep the real panel on screen for README shots.
+            if let hold = ProcessInfo.processInfo.environment["TAKEIT_SCREENSHOT_HOLD"],
+               let seconds = Double(hold), seconds > 0 {
+                RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+            }
             NSApp.terminate(nil)
         }
 
@@ -1095,6 +1100,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             for candidate in candidates.prefix(10) {
                 print("URL_CANDIDATE \(candidate.typeLabel) \(candidate.originLabel) \(candidate.url)")
+            }
+            if let hold = ProcessInfo.processInfo.environment["TAKEIT_SCREENSHOT_IMAGES"],
+               !hold.isEmpty {
+                GuidedBrowserController.shared.debugOpenImages()
+                if let seconds = Double(hold), seconds > 0 {
+                    RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+                }
             }
             NSApp.terminate(nil)
         }

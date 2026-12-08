@@ -1076,6 +1076,11 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         imageWindow?.show()
     }
 
+    /// Smoke/screenshot access to the same panel the toolbar button opens.
+    func debugOpenImages() {
+        openImages()
+    }
+
     private func rescanImages() {
         webView?.evaluateJavaScript("window.__takeit && window.__takeit.scan && window.__takeit.scan();",
                                    completionHandler: nil)
