@@ -253,6 +253,8 @@ enum SelfTest {
               !badgeBar.imagesCount.isHidden
                 && badgeFrame.minX >= 0 && badgeFrame.maxX <= badgeBar.bounds.maxX
                 && badgeFrame.minY >= 0 && badgeFrame.maxY <= badgeBar.bounds.maxY)
+        check("badge d'images chevauche le bouton",
+              badgeFrame.intersects(badgeBar.imagesButton.frame))
         check("badge d'images transparent aux clics",
               badgeBar.imagesCount.hitTest(NSPoint(x: 2, y: 2)) == nil)
         badgeBar.setImageCount(120)
