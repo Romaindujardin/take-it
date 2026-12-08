@@ -2,7 +2,7 @@
   <img src="docs/logo.png" width="560" alt="take▸it — Take It">
   <h1>Take It</h1>
   <p><strong>Video and audio downloader for macOS.</strong></p>
-  <p>Open-source code under a source-available license (Apache 2.0 + Commons Clause).</p>
+  <p>Source-available code (Apache 2.0 + Commons Clause).</p>
   <p>Native Swift/AppKit, powered by <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and <a href="https://ffmpeg.org">ffmpeg</a>.</p>
   <p>
     <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-0E1B1F?logo=apple&logoColor=white">
@@ -35,11 +35,17 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
   <tr>
     <td width="50%" align="center" valign="top">
       <img src="docs/screenshots/guided.png" width="400" alt="Guided extraction: a film page next to the list of detected media">
-      <br><sub><b>Guided extraction</b> — detected media from a page session</sub>
     </td>
     <td width="50%" align="center" valign="top">
       <img src="docs/screenshots/images.png" width="400" alt="Page images panel with ten thumbnails, seven of them selected">
-      <br><sub><b>Page images</b> — preview, multi-select, export</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <sub><b>Guided extraction</b> — detected media from a page session</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <sub><b>Page images</b> — preview, multi-select, export</sub>
     </td>
   </tr>
 </table>
@@ -50,7 +56,7 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 
 - **Acquisition** — URL field, paste, or drag-and-drop. Take It recognizes direct files, HLS/DASH manifests, web pages, and links that need an extractor. It also accepts `takeit://open?url=<encoded URL>`.
 - **yt-dlp coverage** — 1,000+ sites, video and audio, with direct files and HLS/DASH handled as well.
-- **Guided extraction** — an integrated WebKit browser with an address bar, back/forward/reload; it detects `video`/`audio` elements, `fetch`/XHR requests, HLS/DASH manifests, and iframes. **Sélection** highlights the page's clickable elements; one click adds the exact media.
+- **Guided extraction** — an integrated WebKit browser with an address bar, back/forward/reload; it detects `video`/`audio` elements, `fetch`/XHR requests, HLS/DASH manifests, and iframes. **Sélection** (*Select*) highlights the page's clickable elements; one click adds the exact media.
 - **Page images** — an export panel with thumbnails, multi-select, and direct download.
 - **Formats and quality** — 2160p, 1440p, 1080p, 720p, 480p, 360p, or best available; MP4, MP3, M4A, OPUS, FLAC, WAV; forced MP4 remux; HLS/DASH via ffmpeg.
 - **Queue** — 1–6 concurrent downloads, a persistent queue, cancel/retry/manual start/open in Finder, and percentage, speed, ETA, and byte counts. yt-dlp resumes `.part` files when the server allows it; direct HTTP downloads restart.
@@ -133,6 +139,7 @@ cp -R "build/Take It.app" /Applications/
 - [ ] Metadata and artwork: embed title, artist, cover and chapter markers.
 - [ ] Direct HTTP resume with `Range` requests; yt-dlp `.part` files already resume.
 - [ ] A tunable retry policy (attempts and backoff) exposed in Settings for transient failures.
+- [ ] Time-range downloads: keep only a chosen section of a video (for example 02:10–03:40) without re-encoding.
 
 ### Workflow
 

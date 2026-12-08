@@ -545,8 +545,9 @@ final class JobRowView: NSView {
         actions.orientation = .horizontal
         actions.spacing = 2
         actions.alignment = .top
+        actions.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
-        let row = NSStackView(views: [thumb, text, actions])
+        let row = NSStackView(views: [thumb, text, makeSpacer(), actions])
         row.orientation = .horizontal
         row.spacing = 12
         row.alignment = .top

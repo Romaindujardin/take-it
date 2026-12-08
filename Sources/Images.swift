@@ -967,7 +967,7 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
             if currentImages.isEmpty {
                 statusLabel.stringValue = emptyMessage
             } else if statusLabel.stringValue.isEmpty || statusLabel.stringValue == emptyMessage {
-                statusLabel.stringValue = "Clique une image pour la désélectionner, puis télécharge."
+                statusLabel.stringValue = "Clique une image pour la sélectionner ou la désélectionner, puis télécharge."
             }
         }
     }
