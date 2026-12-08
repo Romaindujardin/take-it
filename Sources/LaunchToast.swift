@@ -42,7 +42,7 @@ final class LaunchToastView: NSView {
 
         iconView.image = NSImage(systemSymbolName: "arrow.down.circle.fill",
                                  accessibilityDescription: nil)
-        iconView.contentTintColor = .controlAccentColor
+        iconView.contentTintColor = LauncherPalette.coral
         iconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
         iconView.wantsLayer = true
         addSubview(iconView)
@@ -158,10 +158,11 @@ enum LaunchToast {
         let height = toast.preferredHeight
         let available = content.bounds.width > 0 ? content.bounds.width : 340
         let width = min(340, max(230, available - 32))
+        // Keep the confirmation clear of the compact bottom bar.
         let finalFrame = NSRect(x: max(12, (content.bounds.width - width) / 2),
                                 y: content.isFlipped
                                     ? max(12, content.bounds.height - height - 36)
-                                    : 24,
+                                    : 48,
                                 width: width,
                                 height: height)
         let offset: CGFloat = content.isFlipped ? 12 : -12

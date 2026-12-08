@@ -327,7 +327,7 @@ private final class HistoryRowView: NSView {
     }()
 
     init() {
-        guidedButton = ClosureButton(symbol: "safari",
+        guidedButton = ClosureButton(symbol: "globe",
                                      tooltip: "Ouvrir la page d'origine dans l'extraction guidée") {}
         super.init(frame: .zero)
         wantsLayer = true

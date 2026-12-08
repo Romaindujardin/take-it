@@ -173,6 +173,21 @@ final class DownloadStore {
         jobs.removeAll { $0.status.isFinished }
     }
 
+    /// Empties the queue, stopping any active work. Files already on disk and
+    /// the download history are intentionally kept.
+    func clearAll() {
+        for job in jobs {
+            nextGeneration(job.id)
+            work[job.id]?.cancelled = true
+            work[job.id]?.process?.terminate()
+            work[job.id]?.direct?.cancel()
+            cleanup(job.id)
+        }
+        banner = nil
+        jobs.removeAll()
+        pump()
+    }
+
     // MARK: - History
 
     /// Re-download a finished file from history. Session cookies are not part

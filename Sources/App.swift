@@ -54,27 +54,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
-        let smoke = CommandLine.arguments.contains {
-            $0.hasPrefix("--smoke") || $0 == "--selftest"
+        let arguments = CommandLine.arguments
+        let captureIndex = arguments.firstIndex(of: "--capture-bar")
+        let capturePath = captureIndex.flatMap { index in
+            index + 1 < arguments.count ? arguments[index + 1] : nil
         }
+        let addCaptureIndex = arguments.firstIndex(of: "--capture-add")
+        let addCapturePath = addCaptureIndex.flatMap { index in
+            index + 1 < arguments.count ? arguments[index + 1] : nil
+        }
+        let capture = capturePath != nil || addCapturePath != nil
+        let smoke = arguments.contains {
+            $0.hasPrefix("--smoke") || $0 == "--selftest"
+        } || capture
         if smoke {
             // Isolate settings, queue and session cookies from the real app.
             AppSettings.supportOverride = FileManager.default.temporaryDirectory
                 .appendingPathComponent("TakeItSmoke-\(ProcessInfo.processInfo.processIdentifier)",
                                         isDirectory: true)
         }
-        let liveHistory = CommandLine.arguments.contains("--smoke-history-live")
+        let liveHistory = arguments.contains("--smoke-history-live")
         // The live history smoke downloads a real sample; its support folder and
         // download directory are temporary, but the queue pump must run.
         DownloadStore.shared.isSmokeSession = smoke && !liveHistory
         let controller = MainWindowController()
         mainWindowController = controller
         controller.showWindow(nil)
-        if !CommandLine.arguments.contains(where: { $0.hasPrefix("--smoke") }) {
+        if !arguments.contains("--smoke") && !capture {
             DownloadStore.shared.resumeQueue()
         }
-        if CommandLine.arguments.contains("--smoke") {
+        if arguments.contains("--smoke") {
             GuidedBrowserController.shared.show()
+        }
+        if let capturePath {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let ok = controller.debugCaptureBar(to: capturePath)
+                print("BAR_CAPTURE \(ok ? "OK" : "FAIL") \(capturePath)")
+                NSApp.terminate(nil)
+            }
+        }
+        if let addCapturePath {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                let ok = controller.debugCaptureAddPanel(to: addCapturePath)
+                print("ADD_CAPTURE \(ok ? "OK" : "FAIL") \(addCapturePath)")
+                NSApp.terminate(nil)
+            }
         }
         if CommandLine.arguments.contains("--smoke-launch") {
             runLaunchSmoke()
@@ -366,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let footer = main.debugFooterSymbols()
-        let footerOK = footer == ["xmark.circle", "arrow.clockwise.circle"]
+        let footerOK = footer == ["xmark.circle", "arrow.clockwise"]
         print("HISTORY_FOOTER \(footerOK) \(footer)")
         guard footerOK else {
             fail("icônes de pied de page inattendues")
@@ -385,6 +409,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         print("HISTORY_CLEAR_QUEUE \(clearOK) history=\(store.history.count)")
         guard clearOK else {
             fail("vider la file a supprimé l'historique")
+            return
+        }
+
+        var queuedClearJob = MediaJob(url: "https://example.com/media/history-clear-all.mp4")
+        queuedClearJob.status = .queued
+        store.jobs.insert(queuedClearJob, at: 0)
+        store.banner = "Lien invalide : test"
+        let historyBeforeClearAll = store.history.count
+        store.clearAll()
+        let clearAllOK = store.jobs.isEmpty
+            && store.history.count == historyBeforeClearAll
+            && store.banner == nil
+        print("HISTORY_CLEAR_ALL \(clearAllOK) jobs=\(store.jobs.count) history=\(store.history.count)")
+        guard clearAllOK else {
+            fail("la croix Tout supprimer n'a pas vidé la file proprement")
             return
         }
 
@@ -1081,6 +1120,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         GuidedBrowserController.shared.show()
     }
 
+    @objc func openHistory() {
+        HistoryWindowController.shared.show()
+    }
+
+    @objc func openDownloadFolder() {
+        DownloadStore.shared.openDownloadFolder()
+    }
+
     @objc func addURL() {
         mainWindowController?.showWindow(nil)
         mainWindowController?.focusURLField()
@@ -1116,6 +1163,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guidedItem.keyEquivalentModifierMask = [.command, .shift]
         guidedItem.target = self
         fileMenu.addItem(guidedItem)
+        let historyItem = NSMenuItem(title: "Historique", action: #selector(openHistory), keyEquivalent: "y")
+        historyItem.target = self
+        fileMenu.addItem(historyItem)
+        let folderItem = NSMenuItem(title: "Ouvrir le dossier de téléchargement",
+                                    action: #selector(openDownloadFolder),
+                                    keyEquivalent: "o")
+        folderItem.keyEquivalentModifierMask = [.command, .shift]
+        folderItem.target = self
+        fileMenu.addItem(folderItem)
         fileMenu.addItem(.separator())
         fileMenu.addItem(withTitle: "Fermer", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         fileItem.submenu = fileMenu

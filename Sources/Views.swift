@@ -80,375 +80,33 @@ final class DropContainerView: NSView {
 
 // MARK: - Main window
 
-final class MainWindowController: NSWindowController, NSTableViewDataSource, NSTableViewDelegate, NSToolbarDelegate {
-    private let store = DownloadStore.shared
-    private let tableView = NSTableView()
-    private let urlField = NSTextField()
-    private let bannerLabel = NSTextField(labelWithString: "")
-    private let warningRow = NSStackView()
-    private let countLabel = NSTextField(labelWithString: "")
-    private let activityLabel = NSTextField(labelWithString: "")
-    private var clearFinishedButton: NSButton?
-    private var historyButton: NSButton?
-
-    init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered,
-                              defer: false)
-        window.title = "Take It"
-        window.minSize = NSSize(width: 800, height: 480)
-        super.init(window: window)
-        window.setFrameAutosaveName("TakeItMainWindow")
-        buildToolbar()
-        buildContent()
-        window.center()
-        store.onChange = { [weak self] in self?.refresh() }
-        refresh()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    // MARK: Layout
-
-    private func buildToolbar() {
-        let toolbar = NSToolbar(identifier: "TakeItToolbar")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        window?.toolbar = toolbar
-    }
-
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.guidedBrowser, .downloadFolder, .flexibleSpace, .settings]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    func toolbar(_ toolbar: NSToolbar,
-                 itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
-                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-        switch itemIdentifier {
-        case .guidedBrowser:
-            item.label = "Extraction guidée"
-            item.image = NSImage(systemSymbolName: "safari", accessibilityDescription: "Extraction guidée")
-            item.target = self
-            item.action = #selector(openGuided)
-        case .downloadFolder:
-            item.label = "Dossier"
-            item.image = NSImage(systemSymbolName: "folder", accessibilityDescription: "Dossier")
-            item.target = self
-            item.action = #selector(openFolder)
-        case .settings:
-            item.label = "Réglages"
-            item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Réglages")
-            item.target = self
-            item.action = #selector(openSettings)
-        default:
-            return nil
-        }
-        return item
-    }
-
-    private func buildContent() {
-        let container = DropContainerView()
-        container.onDropText = { [weak self] text in
-            self?.enqueueAndToast(text)
-        }
-
-        // Title
-        let title = NSTextField(labelWithString: "Take It")
-        title.font = .systemFont(ofSize: 22, weight: .bold)
-        let subtitle = NSTextField(labelWithString: "Colle un lien, ou glisse-le ici. Vidéo, audio, HLS, page web.")
-        subtitle.font = .systemFont(ofSize: 11)
-        subtitle.textColor = .secondaryLabelColor
-        let titleStack = NSStackView(views: [title, subtitle])
-        titleStack.orientation = .vertical
-        titleStack.alignment = .leading
-        titleStack.spacing = 1
-
-        activityLabel.font = .systemFont(ofSize: 11)
-        activityLabel.textColor = .secondaryLabelColor
-        activityLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        activityLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 64).isActive = true
-
-        let titleRow = NSStackView(views: [titleStack, makeSpacer(), activityLabel])
-        titleRow.orientation = .horizontal
-        titleRow.alignment = .centerY
-
-        // URL input
-        urlField.placeholderString = "https://…  (vidéo, audio, HLS, page web)"
-        urlField.target = self
-        urlField.action = #selector(addFromField)
-        urlField.font = .systemFont(ofSize: 13)
-
-        let pasteButton = ClosureButton(title: "Coller") { [weak self] in self?.pasteAndAdd() }
-        let addButton = ClosureButton(title: "Télécharger") { [weak self] in self?.addFromField() }
-        addButton.keyEquivalent = "\r"
-        addButton.bezelColor = .controlAccentColor
-
-        let inputRow = NSStackView(views: [urlField, pasteButton, addButton])
-        inputRow.orientation = .horizontal
-        inputRow.spacing = 8
-        urlField.setContentHuggingPriority(.defaultLow, for: .horizontal)
-
-        bannerLabel.font = .systemFont(ofSize: 11)
-        bannerLabel.textColor = .systemRed
-        bannerLabel.isHidden = true
-
-        // Missing yt-dlp warning
-        let warningIcon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill",
-                                                     accessibilityDescription: nil) ?? NSImage())
-        warningIcon.contentTintColor = .systemOrange
-        let warningText = NSTextField(labelWithString: "yt-dlp est absent : seuls les fichiers directs et les flux HLS/DASH seront téléchargeables.")
-        warningText.font = .systemFont(ofSize: 11)
-        warningText.textColor = .secondaryLabelColor
-        let warningButton = ClosureButton(title: "Copier « brew install yt-dlp »") { [weak self] in
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString("brew install yt-dlp", forType: .string)
-            self?.store.banner = "Commande copiée. Colle-la dans le Terminal, puis relance Take It."
-        }
-        warningButton.controlSize = .small
-        warningButton.font = .systemFont(ofSize: 11)
-        warningRow.setViews([warningIcon, warningText, makeSpacer(), warningButton], in: .leading)
-        warningRow.orientation = .horizontal
-        warningRow.alignment = .centerY
-        warningRow.spacing = 8
-        warningRow.edgeInsets = NSEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
-        warningRow.wantsLayer = true
-        warningRow.layer?.backgroundColor = NSColor.systemOrange.withAlphaComponent(0.12).cgColor
-        warningRow.layer?.cornerRadius = 7
-        warningRow.isHidden = true
-
-        let header = NSStackView(views: [titleRow, inputRow, bannerLabel, warningRow])
-        header.orientation = .vertical
-        header.alignment = .leading
-        header.spacing = 10
-        header.edgeInsets = NSEdgeInsets(top: 16, left: 16, bottom: 14, right: 16)
-
-        // Table
-        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("job"))
-        column.resizingMask = .autoresizingMask
-        tableView.addTableColumn(column)
-        tableView.headerView = nil
-        tableView.rowHeight = 112
-        tableView.usesAutomaticRowHeights = true
-        tableView.dataSource = self
-        tableView.delegate = self
-        tableView.backgroundColor = .clear
-        tableView.selectionHighlightStyle = .none
-        tableView.intercellSpacing = NSSize(width: 0, height: 8)
-
-        let scroll = NSScrollView()
-        scroll.documentView = tableView
-        scroll.hasVerticalScroller = true
-        scroll.drawsBackground = false
-        scroll.contentView.postsBoundsChangedNotifications = true
-
-        let emptyStack = NSStackView()
-        emptyStack.orientation = .vertical
-        emptyStack.spacing = 10
-        emptyStack.alignment = .centerX
-        let emptyIcon = NSImageView(image: NSImage(systemSymbolName: "tray.and.arrow.down",
-                                                   accessibilityDescription: nil) ?? NSImage())
-        emptyIcon.contentTintColor = .tertiaryLabelColor
-        emptyIcon.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 40, weight: .regular)
-        let emptyTitle = NSTextField(labelWithString: "File vide")
-        emptyTitle.font = .systemFont(ofSize: 15, weight: .semibold)
-        let emptyBody = NSTextField(wrappingLabelWithString: "Colle une URL de vidéo, de musique ou de page.\nLes sites non reconnus se traitent dans l'extraction guidée.")
-        emptyBody.alignment = .center
-        emptyBody.textColor = .secondaryLabelColor
-        emptyBody.font = .systemFont(ofSize: 12)
-        let emptyButtons = NSStackView(views: [
-            ClosureButton(title: "Extraction guidée") { GuidedBrowserController.shared.show() },
-            ClosureButton(title: "Ouvrir le dossier") { DownloadStore.shared.openDownloadFolder() }
-        ])
-        emptyButtons.orientation = .horizontal
-        emptyButtons.spacing = 10
-        emptyStack.setViews([emptyIcon, emptyTitle, emptyBody, emptyButtons], in: .center)
-        emptyStack.identifier = NSUserInterfaceItemIdentifier("empty")
-
-        let body = NSView()
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        emptyStack.translatesAutoresizingMaskIntoConstraints = false
-        body.addSubview(scroll)
-        body.addSubview(emptyStack)
-        NSLayoutConstraint.activate([
-            scroll.leadingAnchor.constraint(equalTo: body.leadingAnchor, constant: 16),
-            scroll.trailingAnchor.constraint(equalTo: body.trailingAnchor, constant: -16),
-            scroll.topAnchor.constraint(equalTo: body.topAnchor),
-            scroll.bottomAnchor.constraint(equalTo: body.bottomAnchor),
-            emptyStack.centerXAnchor.constraint(equalTo: body.centerXAnchor),
-            emptyStack.centerYAnchor.constraint(equalTo: body.centerYAnchor)
-        ])
-        emptyStack.isHidden = true
-
-        // Footer
-        countLabel.font = .systemFont(ofSize: 11)
-        countLabel.textColor = .secondaryLabelColor
-        let clearButton = ClosureButton(symbol: "xmark.circle",
-                                        tooltip: "Vider la file des éléments terminés, échoués ou annulés (l'historique est conservé)") { [weak self] in
-            self?.store.clearFinished()
-        }
-        clearButton.controlSize = .small
-        clearButton.contentTintColor = .secondaryLabelColor
-        let historyButton = ClosureButton(symbol: "arrow.clockwise.circle",
-                                          tooltip: "Historique des téléchargements") { [weak self] in
-            self?.openHistory()
-        }
-        historyButton.controlSize = .small
-        historyButton.contentTintColor = .secondaryLabelColor
-        self.clearFinishedButton = clearButton
-        self.historyButton = historyButton
-        let footer = NSStackView(views: [countLabel, makeSpacer(), clearButton, historyButton])
-        footer.orientation = .horizontal
-        footer.alignment = .centerY
-        footer.spacing = 6
-        footer.edgeInsets = NSEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
-
-        let root = NSStackView(views: [header, body, footer])
-        root.orientation = .vertical
-        root.spacing = 0
-        root.distribution = .fill
-        body.setContentHuggingPriority(.defaultLow, for: .vertical)
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 240).isActive = true
-        header.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-        footer.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-        body.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-        body.heightAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
-
-        container.addSubview(root)
-        root.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            root.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            root.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            root.topAnchor.constraint(equalTo: container.topAnchor),
-            root.bottomAnchor.constraint(equalTo: container.bottomAnchor)
-        ])
-        window?.contentView = container
-        self.emptyStateView = emptyStack
-        self.scrollView = scroll
-    }
-
-    private var emptyStateView: NSView?
-    private var scrollView: NSScrollView?
-
-    // MARK: Refresh
-
-    private func refresh() {
-        bannerLabel.stringValue = store.banner ?? ""
-        bannerLabel.isHidden = (store.banner ?? "").isEmpty
-        warningRow.isHidden = store.ytdlpPath != nil
-
-        let active = store.activeJobs
-        activityLabel.stringValue = active > 0 ? "\(active) actif(s)" : ""
-        countLabel.stringValue = "\(store.jobs.count) élément(s)"
-
-        let isEmpty = store.jobs.isEmpty
-        emptyStateView?.isHidden = !isEmpty
-        scrollView?.isHidden = isEmpty
-
-        if tableView.numberOfRows != store.jobs.count {
-            tableView.reloadData()
-        } else {
-            for row in 0..<store.jobs.count {
-                if let view = tableView.view(atColumn: 0, row: row, makeIfNecessary: false) as? JobRowView {
-                    view.update(job: store.jobs[row])
-                }
-            }
-        }
-    }
-
-    // MARK: Actions
-
-    @objc private func addFromField() {
-        let text = urlField.stringValue
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        urlField.stringValue = ""
-        enqueueAndToast(text)
-        window?.makeFirstResponder(urlField)
-    }
-
-    /// Adds a link and instantly shows that the download has been launched.
-    func enqueueAndToast(_ text: String) {
-        guard let id = store.enqueue(url: text),
-              let job = store.jobs.first(where: { $0.id == id }) else { return }
-        let detail = job.host.isEmpty ? job.displayTitle : job.host
-        LaunchToast.showDownloadStarted(in: window, detail: detail)
-    }
-
-    private func pasteAndAdd() {
-        if let value = NSPasteboard.general.string(forType: .string) {
-            urlField.stringValue = value
-            addFromField()
-        }
-    }
-
-    @objc private func openGuided() {
-        GuidedBrowserController.shared.show()
-    }
-
-    @objc private func openFolder() {
-        store.openDownloadFolder()
-    }
-
-    @objc private func openSettings() {
-        (NSApp.delegate as? AppDelegate)?.openSettings()
-    }
-
-    func openHistory() {
-        HistoryWindowController.shared.show()
-    }
-
-    func focusURLField() {
-        window?.makeFirstResponder(urlField)
-    }
-
-    // MARK: Table
-
-    func numberOfRows(in tableView: NSTableView) -> Int {
-        store.jobs.count
-    }
-
-    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        guard row < store.jobs.count else { return nil }
-        let view = JobRowView()
-        view.onLaunch = { [weak self] name in
-            LaunchToast.showDownloadStarted(in: self?.window, detail: name)
-        }
-        view.update(job: store.jobs[row])
-        return view
-    }
-
-    // MARK: - Smoke helpers
-
-    func debugClickHistory() {
-        if let historyButton {
-            historyButton.performClick(nil)
-        } else {
-            openHistory()
-        }
-    }
-
-    func debugClickClearFinished() {
-        clearFinishedButton?.performClick(nil)
-    }
-
-    func debugFooterSymbols() -> [String] {
-        [(clearFinishedButton as? ClosureButton)?.symbolName ?? "",
-         (historyButton as? ClosureButton)?.symbolName ?? ""]
-    }
-}
-
-private extension NSToolbarItem.Identifier {
-    static let guidedBrowser = NSToolbarItem.Identifier("takeit.guided")
-    static let downloadFolder = NSToolbarItem.Identifier("takeit.folder")
-    static let settings = NSToolbarItem.Identifier("takeit.settings")
-}
+// The launcher shell lives in LauncherWindow.swift; the queue table and its
+// rows stay here so the controller keeps the existing data path.
 
 // MARK: - Job row
+
+/// A small coral progress bar, drawn rather than using the system accent so
+/// the queue keeps the launcher's palette.
+final class LauncherProgressBar: NSView {
+    var value: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: 5)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        let radius = bounds.height / 2
+        LauncherPalette.track.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+        let width = min(max(value, 0), 1) * bounds.width
+        guard width > 0 else { return }
+        let fill = NSRect(x: bounds.minX, y: bounds.minY,
+                          width: max(width, bounds.height), height: bounds.height)
+        LauncherPalette.coral.setFill()
+        NSBezierPath(roundedRect: fill, xRadius: radius, yRadius: radius).fill()
+    }
+}
 
 final class JobRowView: NSView {
     private let store = DownloadStore.shared
@@ -460,7 +118,7 @@ final class JobRowView: NSView {
     private let metaLabel = NSTextField(labelWithString: "")
     private let bytesLabel = NSTextField(labelWithString: "")
     private let errorLabel = NSTextField(wrappingLabelWithString: "")
-    private let progress = NSProgressIndicator()
+    private let progress = LauncherProgressBar()
     private let spinner = NSProgressIndicator()
     private let thumb = NSImageView()
     private let actions = NSStackView()
@@ -473,39 +131,43 @@ final class JobRowView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 9
+        layer?.cornerRadius = 12
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.05
+        layer?.shadowRadius = 6
+        layer?.shadowOffset = CGSize(width: 0, height: -1)
 
         // Thumbnail
         thumb.imageScaling = .scaleProportionallyUpOrDown
         thumb.wantsLayer = true
-        thumb.layer?.cornerRadius = 7
+        thumb.layer?.cornerRadius = 8
         thumb.layer?.masksToBounds = true
-        thumb.layer?.backgroundColor = NSColor.quaternaryLabelColor.cgColor
-        thumb.widthAnchor.constraint(equalToConstant: 96).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        thumb.layer?.backgroundColor = LauncherPalette.thumb.cgColor
+        thumb.widthAnchor.constraint(equalToConstant: 84).isActive = true
+        thumb.heightAnchor.constraint(equalToConstant: 48).isActive = true
 
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+        titleLabel.textColor = LauncherPalette.ink
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.maximumNumberOfLines = 2
         titleLabel.cell?.wraps = true
 
-        metaLabel.font = .systemFont(ofSize: 11)
-        metaLabel.textColor = .secondaryLabelColor
+        metaLabel.font = .systemFont(ofSize: 10)
+        metaLabel.textColor = LauncherPalette.muted
         metaLabel.lineBreakMode = .byTruncatingTail
 
-        bytesLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        bytesLabel.textColor = .tertiaryLabelColor
+        bytesLabel.font = .monospacedDigitSystemFont(ofSize: 9, weight: .regular)
+        bytesLabel.textColor = LauncherPalette.soft
 
-        errorLabel.font = .systemFont(ofSize: 11)
+        errorLabel.font = .systemFont(ofSize: 10)
         errorLabel.textColor = .systemRed
         errorLabel.maximumNumberOfLines = 2
         errorLabel.isHidden = true
 
-        progress.style = .bar
-        progress.controlSize = .small
-        progress.minValue = 0
-        progress.maxValue = 1
+        progress.translatesAutoresizingMaskIntoConstraints = false
         progress.isHidden = true
+        progress.heightAnchor.constraint(equalToConstant: 5).isActive = true
+        progress.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
 
         spinner.style = .spinning
         spinner.controlSize = .small
@@ -517,21 +179,28 @@ final class JobRowView: NSView {
         qualityPopup.target = self
         qualityPopup.action = #selector(qualityChanged)
         startButton.controlSize = .small
-        startButton.font = .systemFont(ofSize: 11)
+        startButton.font = .systemFont(ofSize: 10, weight: .semibold)
+        startButton.bezelColor = LauncherPalette.coral
+        startButton.attributedTitle = NSAttributedString(
+            string: "Démarrer",
+            attributes: [.foregroundColor: NSColor.white,
+                         .font: NSFont.systemFont(ofSize: 10, weight: .semibold)])
         startButton.onClick = { [weak self] in
             guard let self, let id = self.jobID else { return }
             self.store.start(id: id)
             self.onLaunch?(self.titleLabel.stringValue)
         }
         let qualityLabel = NSTextField(labelWithString: "Qualité")
-        qualityLabel.font = .systemFont(ofSize: 11)
+        qualityLabel.font = .systemFont(ofSize: 10)
+        qualityLabel.textColor = LauncherPalette.muted
+        qualityPopup.font = .systemFont(ofSize: 10)
         qualityRow.setViews([qualityLabel, qualityPopup, startButton], in: .leading)
         qualityRow.orientation = .horizontal
         qualityRow.spacing = 6
         qualityRow.alignment = .centerY
         qualityRow.isHidden = true
 
-        let progressLine = NSStackView(views: [progress, bytesLabel])
+        let progressLine = NSStackView(views: [progress, spinner, bytesLabel])
         progressLine.orientation = .horizontal
         progressLine.spacing = 8
         progressLine.alignment = .centerY
@@ -540,7 +209,7 @@ final class JobRowView: NSView {
         let text = NSStackView(views: [titleLabel, metaLabel, progressLine, qualityRow, errorLabel])
         text.orientation = .vertical
         text.alignment = .leading
-        text.spacing = 4
+        text.spacing = 3
 
         actions.orientation = .horizontal
         actions.spacing = 2
@@ -549,9 +218,9 @@ final class JobRowView: NSView {
 
         let row = NSStackView(views: [thumb, text, makeSpacer(), actions])
         row.orientation = .horizontal
-        row.spacing = 12
-        row.alignment = .top
-        row.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        row.spacing = 10
+        row.alignment = .centerY
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 8, right: 10)
         text.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         addSubview(row)
@@ -560,15 +229,14 @@ final class JobRowView: NSView {
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
             row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor),
-            row.bottomAnchor.constraint(equalTo: bottomAnchor),
-            progress.widthAnchor.constraint(greaterThanOrEqualToConstant: 150)
+            row.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override func updateLayer() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        layer?.backgroundColor = LauncherPalette.card.cgColor
     }
 
     func update(job: MediaJob) {
@@ -595,11 +263,13 @@ final class JobRowView: NSView {
             ThumbnailLoader.shared.load(url) { [weak self] image in
                 guard let self, self.jobID == job.id else { return }
                 self.thumb.image = image
+                self.thumb.contentTintColor = nil
             }
         } else {
             thumb.image = NSImage(systemSymbolName: job.audioOnly ? "music.note" : "film",
-                                  accessibilityDescription: nil)
-            thumb.contentTintColor = .tertiaryLabelColor
+                                  accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 20, weight: .regular))
+            thumb.contentTintColor = LauncherPalette.soft
         }
 
         // Progress
@@ -610,16 +280,11 @@ final class JobRowView: NSView {
             spinner.isHidden = false
             spinner.startAnimation(nil)
         case .downloading, .processing:
-            spinner.isHidden = true
-            spinner.stopAnimation(nil)
-            progress.isHidden = false
-            progress.isIndeterminate = job.progress <= 0
-            if job.progress > 0 {
-                progress.doubleValue = job.progress
-            } else if !progress.isIndeterminate {
-                progress.doubleValue = 0
-            }
-            if progress.isIndeterminate { progress.startAnimation(nil) } else { progress.stopAnimation(nil) }
+            let hasProgress = job.progress > 0
+            progress.isHidden = !hasProgress
+            progress.value = hasProgress ? CGFloat(job.progress) : 0
+            spinner.isHidden = hasProgress
+            if hasProgress { spinner.stopAnimation(nil) } else { spinner.startAnimation(nil) }
             var bytes = Format.bytes(job.bytesDownloaded)
             if job.bytesTotal > 0 { bytes += " / " + Format.bytes(job.bytesTotal) }
             if job.progress > 0 { bytes += "  ·  \(Int(job.progress * 100)) %" }
@@ -660,9 +325,19 @@ final class JobRowView: NSView {
     }
 
     private func updateBackground() {
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        layer?.borderWidth = 1
-        layer?.borderColor = NSColor.separatorColor.withAlphaComponent(0.5).cgColor
+        layer?.backgroundColor = LauncherPalette.card.cgColor
+        layer?.borderWidth = 0
+    }
+
+    private func actionButton(_ symbol: String,
+                              _ tooltip: String,
+                              tint: NSColor = LauncherPalette.muted,
+                              onClick: @escaping () -> Void) -> ClosureButton {
+        let button = ClosureButton(symbol: symbol, tooltip: tooltip, onClick: onClick)
+        button.contentTintColor = tint
+        button.image = button.image?.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: 11, weight: .medium))
+        return button
     }
 
     private func buildActions(for job: MediaJob) {
@@ -673,24 +348,26 @@ final class JobRowView: NSView {
 
         switch job.status {
         case .downloading, .probing, .processing:
-            actions.addArrangedSubview(ClosureButton(symbol: "xmark.circle", tooltip: "Annuler") { [weak self] in
+            actions.addArrangedSubview(actionButton("xmark.circle", "Annuler") { [weak self] in
                 self?.store.cancel(id: job.id)
             })
         case .finished:
-            actions.addArrangedSubview(ClosureButton(symbol: "magnifyingglass", tooltip: "Afficher dans le Finder") { [weak self] in
+            actions.addArrangedSubview(actionButton("magnifyingglass", "Afficher dans le Finder") { [weak self] in
                 self?.store.reveal(id: job.id)
             })
         case .failed, .cancelled:
-            actions.addArrangedSubview(ClosureButton(symbol: "safari", tooltip: "Ouvrir dans l'extraction guidée") {
+            actions.addArrangedSubview(actionButton("globe", "Ouvrir dans l'extraction guidée") {
                 GuidedBrowserController.shared.show(initialURL: job.pageURL ?? job.url)
             })
-            actions.addArrangedSubview(ClosureButton(symbol: "arrow.clockwise", tooltip: "Réessayer") { [weak self] in
+            actions.addArrangedSubview(actionButton("arrow.clockwise", "Réessayer",
+                                                     tint: LauncherPalette.coral) { [weak self] in
                 guard let self else { return }
                 self.store.retry(id: job.id)
                 self.onLaunch?(self.titleLabel.stringValue)
             })
         case .queued:
-            actions.addArrangedSubview(ClosureButton(symbol: "play.circle", tooltip: "Démarrer") { [weak self] in
+            actions.addArrangedSubview(actionButton("play.circle", "Démarrer",
+                                                     tint: LauncherPalette.coral) { [weak self] in
                 guard let self else { return }
                 self.store.start(id: job.id)
                 self.onLaunch?(self.titleLabel.stringValue)
@@ -699,7 +376,7 @@ final class JobRowView: NSView {
             break
         }
 
-        actions.addArrangedSubview(ClosureButton(symbol: "trash", tooltip: "Retirer de la file") { [weak self] in
+        actions.addArrangedSubview(actionButton("trash", "Retirer de la file") { [weak self] in
             self?.store.remove(id: job.id)
         })
     }

@@ -26,6 +26,9 @@ cp "$ROOT/Resources/Info.plist" "$APP/Contents/Info.plist"
 if [ -f "$ROOT/Resources/AppIcon.icns" ]; then
   cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 fi
+if [ -f "$ROOT/Resources/LauncherGlyph.png" ]; then
+  cp "$ROOT/Resources/LauncherGlyph.png" "$APP/Contents/Resources/LauncherGlyph.png"
+fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 echo "→ signature ad-hoc"
