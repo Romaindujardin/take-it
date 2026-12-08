@@ -412,14 +412,16 @@ final class BrowserModel: NSObject {
         let html = """
         <html><head><meta charset="utf-8">
         <style>
-          :root { color-scheme: dark light; }
+          :root { color-scheme: light; }
           body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; height: 100vh;
-                 display: flex; align-items: center; justify-content: center; background: #101014; color: #f2f2f7; }
+                 display: flex; align-items: center; justify-content: center; background: #F7F3EB; color: #17262C; }
           .card { max-width: 520px; padding: 36px; text-align: center; }
-          h1 { font-size: 26px; margin: 0 0 10px; }
-          p { color: #a1a1aa; line-height: 1.5; font-size: 14px; margin: 8px 0; }
-          .hint { margin-top: 22px; padding: 14px 16px; border: 1px solid #2c2c33; border-radius: 10px; text-align: left; font-size: 13px; }
-          code { background: #1d1d22; padding: 2px 5px; border-radius: 4px; }
+          h1 { font-size: 26px; margin: 0 0 10px; color: #17262C; }
+          p { color: #5E6E71; line-height: 1.5; font-size: 14px; margin: 8px 0; }
+          .hint { margin-top: 22px; padding: 14px 16px; border: 1px solid #E5DCCB; border-radius: 10px;
+                  background: #FCFAF5; text-align: left; font-size: 13px; }
+          code { background: #EFE7D8; color: #17262C; padding: 2px 5px; border-radius: 4px; }
+          b { color: #17262C; }
         </style></head>
         <body><div class="card">
           <h1>Navigateur guidé</h1>
@@ -427,7 +429,7 @@ final class BrowserModel: NSObject {
           <div class="hint">
             <p>1. Lance la lecture du média dans la page.</p>
             <p>2. Les flux détectés (HLS, DASH, MP4, audio) apparaissent à droite.</p>
-            <p>3. Ou clique <b>Sélection</b>, puis clique la vidéo précise : Take It la surligne et l'extrait.</p>
+            <p>3. Ou clique l'icône <b>Sélection</b> (viseur), puis clique la vidéo précise : Take It la surligne et l'extrait.</p>
             <p>Les pop-ups s'ouvrent dans une fenêtre Take It ; le blocage se règle dans Réglages → Extraction guidée.</p>
             <p>Les cookies de cette session sont transmis au téléchargement.</p>
           </div>
@@ -852,6 +854,8 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
     static let shared = GuidedBrowserController()
 
     private var window: NSWindow?
+    /// The window used by the self-test to assert the chrome geometry.
+    var windowForTesting: NSWindow? { window }
     private var model: BrowserModel?
     private var didLoadStartPage = false
     private var webView: WKWebView?
@@ -865,6 +869,28 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
     private let topBar = GuidedTopBar()
     private let statusBar = GuidedStatusBar()
     private let sidebar = GuidedSidebar()
+    private var trafficLightBases: [NSWindow.ButtonType: NSRect] = [:]
+
+    /// The native traffic lights sit 16.5 pt from the top and 16.5 pt from
+    /// the left. Their frames are not a documented repositioning API: AppKit owns
+    /// the titlebar layout and lays the buttons out again on resize/key
+    /// changes, so the offset is reapplied from the base frames captured on
+    /// first use.
+    private func applyTrafficLightOffset() {
+        guard let window else { return }
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            guard let button = window.standardWindowButton(type),
+                  let titlebar = button.superview,
+                  titlebar.bounds.height > 0 else { continue }
+            let base = trafficLightBases[type] ?? button.frame
+            trafficLightBases[type] = base
+            var frame = base
+            frame.origin.y -= GuidedChrome.trafficLightShift
+            frame.origin.x += GuidedChrome.trafficLightLeftInset
+                - GuidedChrome.trafficLightNativeLeft
+            if button.frame != frame { button.frame = frame }
+        }
+    }
 
     func show(initialURL: String? = nil) {
         if window == nil {
@@ -880,6 +906,8 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         window?.orderFrontRegardless()
+        applyTrafficLightOffset()
+        DispatchQueue.main.async { [weak self] in self?.applyTrafficLightOffset() }
     }
 
     private func buildWindow() {
@@ -900,10 +928,16 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         }
 
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              styleMask: [.titled, .closable, .miniaturizable,
+                                          .resizable, .fullSizeContentView],
                               backing: .buffered,
                               defer: false)
         window.title = "Extraction guidée — Take It"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = LauncherPalette.cream
+        window.appearance = NSAppearance(named: .aqua)
         window.minSize = NSSize(width: 900, height: 560)
         // ARC owns this window; AppKit must not release it again on close.
         window.isReleasedWhenClosed = false
@@ -948,6 +982,8 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         let statusBar = self.statusBar
         let sidebar = self.sidebar
         let content = GuidedContentView(frame: NSRect(x: 0, y: 0, width: 1180, height: 800))
+        content.wantsLayer = true
+        content.layer?.backgroundColor = LauncherPalette.cream.cgColor
         content.autoresizingMask = [.width, .height]
         content.topBar = topBar
         content.statusBar = statusBar
@@ -1043,6 +1079,14 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
     private func rescanImages() {
         webView?.evaluateJavaScript("window.__takeit && window.__takeit.scan && window.__takeit.scan();",
                                    completionHandler: nil)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        applyTrafficLightOffset()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        applyTrafficLightOffset()
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -1299,61 +1343,258 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
 
 // MARK: - Guided chrome
 
+/// The shared metrics of the guided window chrome. The header row is centered
+/// on the native traffic lights; keeping the values here prevents the top bar,
+/// the content and the window controller from drifting apart.
+enum GuidedChrome {
+    static let headerSpacing: CGFloat = 16
+    static let topInset: CGFloat = 8.25
+    static let controlHeight: CGFloat = 30.5
+    static let buttonSize: CGFloat = 26
+    static let buttonSpacing: CGFloat = 2
+    static let rightButtonSpacing: CGFloat = 6
+    static let leftIconPointSize: CGFloat = buttonSize / 2
+    static let rightIconPointSize: CGFloat = buttonSize * 2 / 3
+    static let searchTextSize: CGFloat = 20 * 2 / 3
+    static let leftIconWeight: NSFont.Weight = .medium
+    static let rightIconWeight: NSFont.Weight = .light
+    static let groupPadding: CGFloat = 8
+    static let badgeSize: CGFloat = 22
+    static let addressIconSize: CGFloat = 18
+    static let addressIconInset: CGFloat = 18
+    static let addressFieldLeftInset: CGFloat = addressIconInset + addressIconSize + headerSpacing
+    static let addressFieldRightInset: CGFloat = addressIconInset
+
+    /// One line of the address font, used as the field height so the text is
+    /// vertically centred inside the pill.
+    static func addressTextHeight(for font: NSFont?) -> CGFloat {
+        ceil(font?.boundingRectForFont.height ?? controlHeight)
+    }
+    static let bottomInset = headerSpacing
+    static let topBarHeight: CGFloat = topInset + controlHeight + bottomInset
+    // The native 14 pt lights sit at y=9 / x=9 in the 32 pt titlebar, spaced
+    // 23 pt. The guided chrome places them 16.5 pt from the top and left;
+    // the header containers start at half that top spacing (8.25) and are
+    // centered on the lights: row 8.25-38.75, centre 23.5.
+    static let trafficLightHeight: CGFloat = 14
+    static let trafficLightNativeTop: CGFloat = 9
+    static let trafficLightNativeLeft: CGFloat = 9
+    static let trafficLightSpacing: CGFloat = 23
+    static let trafficLightShift: CGFloat = 7.5
+    static let trafficLightLeftInset: CGFloat = 16.5
+    static let trafficLightTitlebarHeight: CGFloat = 32
+}
+
 /// A badge label that lets clicks fall through to the button underneath.
 final class BadgeLabel: NSTextField {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
+/// The rounded address/search pill of the guided header.
+final class GuidedAddressPill: NSView, NSTextFieldDelegate {
+    let field = NSTextField()
+    private let icon = NSImageView()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.cornerRadius = GuidedChrome.controlHeight / 2
+        layer?.backgroundColor = NSColor.white.withAlphaComponent(0.62).cgColor
+        layer?.borderWidth = 0
+        layer?.borderColor = NSColor.clear.cgColor
+
+        icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
+        icon.contentTintColor = LauncherPalette.muted
+        icon.imageScaling = .scaleProportionallyDown
+
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.alignment = .left
+        field.font = .systemFont(ofSize: GuidedChrome.searchTextSize)
+        field.textColor = LauncherPalette.ink
+        field.lineBreakMode = .byTruncatingTail
+        field.delegate = self
+
+        addSubview(icon)
+        addSubview(field)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func layout() {
+        super.layout()
+        let iconSize = GuidedChrome.addressIconSize
+        icon.frame = NSRect(x: GuidedChrome.addressIconInset,
+                            y: (bounds.height - iconSize) / 2,
+                            width: iconSize, height: iconSize)
+        // Keep the text left-aligned after the icon, as originally, and only
+        // centre it vertically: a height matching the font keeps the single
+        // line in the middle of the pill.
+        let textHeight = GuidedChrome.addressTextHeight(for: field.font)
+        let fieldWidth = max(0, bounds.width - GuidedChrome.addressFieldLeftInset
+                                - GuidedChrome.addressFieldRightInset)
+        field.frame = NSRect(x: GuidedChrome.addressFieldLeftInset,
+                             y: (bounds.height - textHeight) / 2,
+                             width: fieldWidth, height: textHeight)
+    }
+
+    private var trackingArea: NSTrackingArea?
+    private var isHovering = false
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let area = NSTrackingArea(rect: .zero,
+                                  options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+                                  owner: self, userInfo: nil)
+        addTrackingArea(area)
+        trackingArea = area
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        isHovering = true
+        updateActiveBorder()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        isHovering = false
+        updateActiveBorder()
+    }
+
+    func controlTextDidBeginEditing(_ obj: Notification) {
+        updateActiveBorder(editing: true)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) {
+        // The notification fires while the field editor still exists, so the
+        // end has to be applied explicitly instead of reading currentEditor().
+        updateActiveBorder(editing: false)
+    }
+
+    private func updateActiveBorder(editing: Bool? = nil) {
+        let active = isHovering || (editing ?? (field.currentEditor() != nil))
+        layer?.borderWidth = active ? 2 : 0
+        layer?.borderColor = active ? LauncherPalette.coral.cgColor : NSColor.clear.cgColor
+    }
+
+    /// Test seam: the tracking area normally drives the hover state.
+    func debugSetHovering(_ hovering: Bool) {
+        isHovering = hovering
+        updateActiveBorder()
+    }
+
+}
+
+/// An icon toggle with the rounded glass background of the header.
+final class GuidedGlassToggleButton: NSButton {
+    private let grouped: Bool
+
+    init(symbol: String, tooltip: String, grouped: Bool = false,
+         pointSize: CGFloat = GuidedChrome.rightIconPointSize,
+         weight: NSFont.Weight = GuidedChrome.rightIconWeight) {
+        self.grouped = grouped
+        super.init(frame: .zero)
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
+        toolTip = tooltip
+        isBordered = false
+        bezelStyle = .regularSquare
+        focusRingType = .none
+        imagePosition = .imageOnly
+        setButtonType(.pushOnPushOff)
+        wantsLayer = true
+        updateAppearance()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var state: NSControl.StateValue {
+        didSet { updateAppearance() }
+    }
+
+    private func updateAppearance() {
+        let active = state == .on
+        layer?.cornerRadius = grouped ? 13 : 16
+        layer?.borderWidth = grouped ? 0 : 2
+        layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+        layer?.backgroundColor = (active ? LauncherPalette.coral
+            : (grouped ? NSColor.clear : NSColor.white.withAlphaComponent(0.55))).cgColor
+        contentTintColor = active ? .white : LauncherPalette.ink
+    }
+}
+
 final class GuidedTopBar: NSView {
-    let backButton = ClosureButton(symbol: "chevron.left") {}
-    let forwardButton = ClosureButton(symbol: "chevron.right") {}
-    let reloadButton = ClosureButton(symbol: "arrow.clockwise") {}
-    let addressField = NSTextField()
-    let openButton = ClosureButton(title: "Ouvrir") {}
-    let pickButton = NSButton(title: "Sélection", target: nil, action: nil)
+    let backButton = ClosureButton(symbol: "chevron.left", tooltip: "Retour") {}
+    let forwardButton = ClosureButton(symbol: "chevron.right", tooltip: "Avancer") {}
+    let reloadButton = ClosureButton(symbol: "arrow.clockwise", tooltip: "Recharger") {}
+    let openButton = ClosureButton(symbol: "arrow.right", tooltip: "Ouvrir l'adresse") {}
+    let pageButton = ClosureButton(symbol: "book",
+                                   tooltip: "Ajouter l'URL de la page à la file de téléchargement") {}
+    let pickButton = GuidedGlassToggleButton(symbol: "scope",
+                                             tooltip: "Clique un élément de la page pour en extraire le média",
+                                             grouped: true)
     let imagesButton = ClosureButton(symbol: "photo.on.rectangle",
                                      tooltip: "Images de la page (export)") {}
     /// The count badge that overlaps the picture icon.
     let imagesCount = BadgeLabel(labelWithString: "")
     private(set) var imageCount = 0
-    let pageButton = ClosureButton(title: "Page +") {}
+
+    var addressField: NSTextField { addressPill.field }
+
+    private let navGroup = NSView()
+    private let rightGroup = NSView()
+    private let addressPill = GuidedAddressPill()
+    /// Test seam: the header sections, to assert the 16 pt spacing.
+    var debugSpacingFrames: (nav: NSRect, pill: NSRect, right: NSRect) {
+        (navGroup.frame, addressPill.frame, rightGroup.frame)
+    }
+    var debugAddressPill: GuidedAddressPill { addressPill }
 
     override var isFlipped: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        addressField.placeholderString = "Colle l'adresse de la page (captcha, login, vidéo…)"
-        addressField.font = .systemFont(ofSize: 12)
-        addressField.lineBreakMode = .byTruncatingTail
+
+        navGroup.wantsLayer = true
+        navGroup.layer?.cornerRadius = GuidedChrome.controlHeight / 2
+        navGroup.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        navGroup.layer?.borderWidth = 2
+        navGroup.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+
+        rightGroup.wantsLayer = true
+        rightGroup.layer?.cornerRadius = GuidedChrome.controlHeight / 2
+        rightGroup.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        rightGroup.layer?.borderWidth = 2
+        rightGroup.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
 
         for button in [backButton, forwardButton, reloadButton] {
-            button.controlSize = .small
+            styleGroupedIcon(button, pointSize: GuidedChrome.leftIconPointSize,
+                             weight: GuidedChrome.leftIconWeight)
+            navGroup.addSubview(button)
         }
-        openButton.controlSize = .small
-        openButton.font = .systemFont(ofSize: 11)
-        pageButton.controlSize = .small
-        pageButton.font = .systemFont(ofSize: 11)
-        pageButton.toolTip = "Ajouter l'URL de la page à la file de téléchargement"
+        for button in [openButton, pageButton, imagesButton] {
+            styleGroupedIcon(button, pointSize: GuidedChrome.rightIconPointSize,
+                             weight: GuidedChrome.rightIconWeight)
+            rightGroup.addSubview(button)
+        }
+        rightGroup.addSubview(pickButton)
 
-        imagesCount.font = .monospacedDigitSystemFont(ofSize: 9, weight: .bold)
+        addressPill.field.placeholderString = "Colle l'adresse d'une page pour commencer"
+        pickButton.setAccessibilityLabel("Sélection")
+
+        imagesCount.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
         imagesCount.alignment = .center
         imagesCount.textColor = .white
         imagesCount.wantsLayer = true
-        imagesCount.layer?.cornerRadius = 7.5
+        imagesCount.layer?.cornerRadius = GuidedChrome.badgeSize / 2
         imagesCount.layer?.masksToBounds = true
         imagesCount.layer?.backgroundColor = NSColor.systemRed.cgColor
         imagesCount.isHidden = true
         // The button's accessibility label already announces the count.
         imagesCount.setAccessibilityElement(false)
 
-        pickButton.setButtonType(.pushOnPushOff)
-        pickButton.bezelStyle = .rounded
-        pickButton.controlSize = .small
-        pickButton.font = .systemFont(ofSize: 11)
-        pickButton.toolTip = "Clique un élément de la page pour en extraire le média"
-
-        for view in [backButton, forwardButton, reloadButton, addressField,
-                     openButton, imagesButton, imagesCount, pickButton, pageButton] as [NSView] {
+        for view in [navGroup, addressPill, rightGroup, imagesCount] as [NSView] {
             addSubview(view)
         }
     }
@@ -1362,47 +1603,73 @@ final class GuidedTopBar: NSView {
 
     override func layout() {
         super.layout()
-        let controlHeight: CGFloat = 24
-        let y = (bounds.height - controlHeight) / 2
-        var x: CGFloat = 10
-        for button in [backButton, forwardButton, reloadButton] {
-            button.frame = NSRect(x: x, y: y, width: 28, height: controlHeight)
-            x += 28 + 4
-        }
-        x += 4
+        let controlHeight = GuidedChrome.controlHeight
+        // The native lights sit 16.5 pt from the top and left; this 30.5 pt
+        // row starts at half that top spacing (8.25) and is centered on them.
+        let y = GuidedChrome.topInset
+        // 16 pt after the third light ends at 76.5; the rest of the row keeps
+        // the same 16 pt spacing between sections and to the right edge.
+        let left = GuidedChrome.trafficLightLeftInset
+            + GuidedChrome.trafficLightSpacing * 2
+            + GuidedChrome.trafficLightHeight
+            + GuidedChrome.headerSpacing
 
-        let gap: CGFloat = 6
-        var right = bounds.width - 10
-        let pageWidth: CGFloat = 64
-        pageButton.frame = NSRect(x: right - pageWidth, y: y, width: pageWidth, height: controlHeight)
-        right -= pageWidth + gap
-        let pickWidth: CGFloat = 84
-        pickButton.frame = NSRect(x: right - pickWidth, y: y, width: pickWidth, height: controlHeight)
-        right -= pickWidth + gap
-        let imagesWidth: CGFloat = 28
-        imagesButton.frame = NSRect(x: right - imagesWidth, y: y, width: imagesWidth, height: controlHeight)
+        let buttonSize = GuidedChrome.buttonSize
+        let buttonSpacing = GuidedChrome.buttonSpacing
+        let groupPadding = GuidedChrome.groupPadding
+        let buttonY = (controlHeight - buttonSize) / 2
+        let navWidth = 3 * buttonSize + 2 * buttonSpacing + 2 * groupPadding
+        navGroup.frame = NSRect(x: left, y: y, width: navWidth, height: controlHeight)
+        var x = groupPadding
+        for button in [backButton, forwardButton, reloadButton] {
+            button.frame = NSRect(x: x, y: buttonY, width: buttonSize, height: buttonSize)
+            x += buttonSize + buttonSpacing
+        }
+
+        let rightSpacing = GuidedChrome.rightButtonSpacing
+        let rightWidth = 4 * buttonSize + 3 * rightSpacing + 2 * groupPadding
+        rightGroup.frame = NSRect(x: bounds.width - GuidedChrome.headerSpacing - rightWidth,
+                                  y: y, width: rightWidth, height: controlHeight)
+        var groupX = groupPadding
+        for button in [openButton, pageButton, pickButton, imagesButton] {
+            button.frame = NSRect(x: groupX, y: buttonY, width: buttonSize, height: buttonSize)
+            groupX += buttonSize + rightSpacing
+        }
+
+        let pillX = navGroup.frame.maxX + GuidedChrome.headerSpacing
+        let pillRight = rightGroup.frame.minX - GuidedChrome.headerSpacing
+        addressPill.frame = NSRect(x: pillX, y: y,
+                                   width: max(280, pillRight - pillX),
+                                   height: controlHeight)
+
         if imagesCount.isHidden {
             imagesCount.frame = .zero
         } else {
             let size = imageCountSize()
-            imagesCount.frame = NSRect(x: imagesButton.frame.maxX - size.width + 3,
-                                       y: imagesButton.frame.minY - 3,
+            let imagesFrame = imagesButton.convert(imagesButton.bounds, to: self)
+            imagesCount.frame = NSRect(x: imagesFrame.maxX - size.width + 6,
+                                       y: max(GuidedChrome.topInset, imagesFrame.minY - 6),
                                        width: size.width,
                                        height: size.height)
         }
-        right -= imagesWidth + gap
-        let openWidth: CGFloat = 62
-        openButton.frame = NSRect(x: right - openWidth, y: y, width: openWidth, height: controlHeight)
-        right -= openWidth + gap
+    }
 
-        addressField.frame = NSRect(x: x, y: y, width: max(140, right - x), height: controlHeight)
+    /// The icon buttons share the glass group's background; the group owns it.
+    private func styleGroupedIcon(_ button: NSButton, pointSize: CGFloat, weight: NSFont.Weight) {
+        button.isBordered = false
+        button.bezelStyle = .regularSquare
+        button.focusRingType = .none
+        button.imagePosition = .imageOnly
+        button.contentTintColor = LauncherPalette.ink
+        button.image = button.image?.withSymbolConfiguration(
+            NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
     }
 
     private func imageCountSize() -> NSSize {
         let text = imagesCount.stringValue as NSString
-        let font = imagesCount.font ?? NSFont.systemFont(ofSize: 9, weight: .bold)
-        let width = ceil(text.size(withAttributes: [.font: font]).width) + 7
-        return NSSize(width: max(15, width), height: 15)
+        let font = imagesCount.font ?? NSFont.systemFont(ofSize: 14, weight: .bold)
+        let width = ceil(text.size(withAttributes: [.font: font]).width) + 14
+        return NSSize(width: max(GuidedChrome.badgeSize, width), height: GuidedChrome.badgeSize)
     }
 
     /// Shows the detected picture count as a badge over the icon, with a pop
@@ -1462,7 +1729,7 @@ final class GuidedSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private let titleLabel = NSTextField(labelWithString: "Médias détectés")
     private let hint = NSTextField(wrappingLabelWithString:
-        "Connecte-toi, résous le captcha, lance la lecture, puis choisis le média ici. « Sélection » surligne les éléments cliquables.")
+        "Connecte-toi, résous le captcha, lance la lecture, puis choisis le média ici. L'icône « Sélection » (viseur) surligne les éléments cliquables.")
     private let sessionButton = ClosureButton(title: "Effacer la session") {}
     private let clearButton = ClosureButton(title: "Vider la liste") {}
 
@@ -1571,7 +1838,7 @@ final class GuidedContentView: NSView {
     weak var divider: NSView?
     weak var webView: NSView?
 
-    static let topBarHeight: CGFloat = 42
+    static let topBarHeight = GuidedChrome.topBarHeight
     static let statusBarHeight: CGFloat = 26
     static let sidebarWidth: CGFloat = 340
 

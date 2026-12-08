@@ -27,11 +27,11 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 ## Preview
 
 <p align="center">
-  <img src="docs/screenshots/main.png" width="860" alt="Take It window: a queue with active downloads, a quality choice, post-processing and queued items">
+  <img src="docs/screenshots/main.png" width="860" alt="Take It window: the downloads list with a completed item">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/guided.png" width="400" align="top" alt="Guided extraction: a film page next to the list of detected media">
+  <img src="docs/screenshots/guided.png" width="400" align="top" alt="Guided extraction: the new toolbar next to the list of detected media">
   &nbsp;&nbsp;&nbsp;
   <img src="docs/screenshots/images.png" width="400" align="top" alt="Page images panel with ten thumbnails, seven of them selected">
 </p>

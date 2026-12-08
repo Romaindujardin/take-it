@@ -275,7 +275,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource, NST
             tint.topAnchor.constraint(equalTo: root.topAnchor),
             tint.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             wordmark.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 88),
-            wordmark.topAnchor.constraint(equalTo: root.topAnchor, constant: 4),
+            // Centre the 17 pt wordmark on the native traffic lights
+            // (14x14 at y=9, so 9-23 and centre 16).
+            wordmark.centerYAnchor.constraint(equalTo: root.topAnchor, constant: 16),
             logo.centerXAnchor.constraint(equalTo: root.centerXAnchor),
             logo.centerYAnchor.constraint(equalTo: root.centerYAnchor, constant: -6),
             logo.widthAnchor.constraint(equalToConstant: 128),

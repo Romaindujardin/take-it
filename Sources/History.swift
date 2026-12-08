@@ -25,6 +25,9 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate,
                               backing: .buffered,
                               defer: false)
         window.title = "Historique"
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = LauncherPalette.cream
+        window.appearance = NSAppearance(named: .aqua)
         window.minSize = NSSize(width: 680, height: 420)
         window.isReleasedWhenClosed = false
         super.init(window: window)
@@ -103,6 +106,7 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate,
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
         scroll.borderType = .noBorder
 
         // Empty state
@@ -164,6 +168,8 @@ final class HistoryWindowController: NSWindowController, NSWindowDelegate,
         body.heightAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
 
         let container = NSView()
+        container.wantsLayer = true
+        container.layer?.backgroundColor = LauncherPalette.cream.cgColor
         container.addSubview(root)
         root.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 enum SelfTest {
@@ -242,7 +243,8 @@ enum SelfTest {
         check("historique : options de conservation",
               HistoryPolicy.options == [1, 5, 15, 30, 0])
 
-        let badgeBar = GuidedTopBar(frame: NSRect(x: 0, y: 0, width: 1180, height: 42))
+        let badgeBar = GuidedTopBar(frame: NSRect(x: 0, y: 0, width: 1180,
+                                                  height: GuidedChrome.topBarHeight))
         badgeBar.setImageCount(0)
         badgeBar.layout()
         check("badge d'images masqué à zéro", badgeBar.imagesCount.isHidden)
@@ -253,21 +255,183 @@ enum SelfTest {
               !badgeBar.imagesCount.isHidden
                 && badgeFrame.minX >= 0 && badgeFrame.maxX <= badgeBar.bounds.maxX
                 && badgeFrame.minY >= 0 && badgeFrame.maxY <= badgeBar.bounds.maxY)
+        let imagesFrame = badgeBar.imagesButton.convert(badgeBar.imagesButton.bounds, to: badgeBar)
         check("badge d'images chevauche le bouton",
-              badgeFrame.intersects(badgeBar.imagesButton.frame))
+              badgeFrame.intersects(imagesFrame))
         check("badge d'images transparent aux clics",
               badgeBar.imagesCount.hitTest(NSPoint(x: 2, y: 2)) == nil)
         badgeBar.setImageCount(120)
         badgeBar.layout()
         check("badge d'images plafonné à 99+",
               badgeBar.imagesCount.stringValue == "99+"
-                && badgeBar.imagesCount.frame.width > 15)
+                && badgeBar.imagesCount.frame.width > 30
+                && abs(badgeBar.imagesCount.frame.height - GuidedChrome.badgeSize) < 0.5)
+
+        let rowCenter = GuidedChrome.topInset + GuidedChrome.controlHeight / 2
+        let lightTop = GuidedChrome.trafficLightTitlebarHeight
+            - (GuidedChrome.trafficLightNativeTop - GuidedChrome.trafficLightShift
+               + GuidedChrome.trafficLightHeight)
+        let lightCenter = lightTop + GuidedChrome.trafficLightHeight / 2
+        check("rangée guidée centrée sur les feux", abs(rowCenter - lightCenter) < 0.01)
+
+        let guided = GuidedBrowserController.shared
+        // Screenshot helper: load a demo page into the real guided window when
+        // asked, so README captures can show the current header with content.
+        if let demo = ProcessInfo.processInfo.environment["TAKEIT_SCREENSHOT_DEMO"],
+           !demo.isEmpty {
+            guided.show(initialURL: demo)
+        } else {
+            guided.show()
+        }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+        if let window = guided.windowForTesting {
+            let expectedY = GuidedChrome.trafficLightNativeTop - GuidedChrome.trafficLightShift
+            let lightTypes: [(String, NSWindow.ButtonType, CGFloat)] = [
+                ("fermer", .closeButton, 0),
+                ("réduire", .miniaturizeButton, GuidedChrome.trafficLightSpacing),
+                ("zoom", .zoomButton, GuidedChrome.trafficLightSpacing * 2)
+            ]
+            for (name, type, nativeOffset) in lightTypes {
+                guard let button = window.standardWindowButton(type) else {
+                    check("feu guidé \(name) présent", false)
+                    continue
+                }
+                let expectedX = GuidedChrome.trafficLightLeftInset + nativeOffset
+                check("feu guidé \(name) à 16,5 pt du haut et de la gauche",
+                      abs(button.frame.origin.y - expectedY) < 0.5
+                        && abs(button.frame.origin.x - expectedX) < 0.5)
+            }
+            if let content = window.contentView as? GuidedContentView,
+               let topBar = content.topBar,
+               let web = content.webView,
+               let side = content.sidebar {
+                check("barre guidée à \(String(format: "%.2f", GuidedChrome.topBarHeight).replacingOccurrences(of: ".", with: ",")) pt",
+                  abs(topBar.frame.height - GuidedChrome.topBarHeight) < 0.5)
+                check("contenu sous la barre guidée",
+                      abs(web.frame.minY - GuidedChrome.topBarHeight) < 0.5
+                        && abs(side.frame.minY - GuidedChrome.topBarHeight) < 0.5)
+                if let guidedBar = topBar as? GuidedTopBar {
+                    let spacing = guidedBar.debugSpacingFrames
+                    let lightRight = GuidedChrome.trafficLightLeftInset
+                        + GuidedChrome.trafficLightSpacing * 2
+                        + GuidedChrome.trafficLightHeight
+                    check("espacement du header à \(Int(GuidedChrome.headerSpacing)) pt",
+                          abs(spacing.nav.minX - lightRight - GuidedChrome.headerSpacing) < 0.5
+                            && abs(spacing.pill.minX - spacing.nav.maxX - GuidedChrome.headerSpacing) < 0.5
+                            && abs(spacing.right.minX - spacing.pill.maxX - GuidedChrome.headerSpacing) < 0.5
+                            && abs(guidedBar.bounds.width - spacing.right.maxX - GuidedChrome.headerSpacing) < 0.5
+                            && abs(GuidedChrome.topInset - lightTop / 2) < 0.01
+                            && abs(GuidedChrome.bottomInset - GuidedChrome.headerSpacing) < 0.5)
+                    check("rangée guidée à 8,25 pt et 30,5 pt",
+                          abs(spacing.nav.minY - GuidedChrome.topInset) < 0.5
+                            && abs(spacing.nav.height - GuidedChrome.controlHeight) < 0.5
+                            && abs(spacing.pill.minY - GuidedChrome.topInset) < 0.5
+                            && abs(spacing.pill.height - GuidedChrome.controlHeight) < 0.5
+                            && abs(spacing.right.minY - GuidedChrome.topInset) < 0.5
+                            && abs(spacing.right.height - GuidedChrome.controlHeight) < 0.5)
+                    let buttons = [guidedBar.backButton, guidedBar.forwardButton,
+                                   guidedBar.reloadButton, guidedBar.openButton,
+                                   guidedBar.pageButton, guidedBar.pickButton,
+                                   guidedBar.imagesButton]
+                    check("éléments du header réduits",
+                          buttons.allSatisfy { abs($0.frame.width - GuidedChrome.buttonSize) < 0.5
+                                                && abs($0.frame.height - GuidedChrome.buttonSize) < 0.5 })
+                    check("icônes de gauche à \(Int(GuidedChrome.leftIconPointSize)) pt",
+                          abs(GuidedChrome.leftIconPointSize - GuidedChrome.buttonSize / 2) < 0.01)
+                    check("icônes de droite à \(String(format: "%.2f", GuidedChrome.rightIconPointSize).replacingOccurrences(of: ".", with: ",")) pt",
+                          abs(GuidedChrome.rightIconPointSize - GuidedChrome.buttonSize * 2 / 3) < 0.01)
+                    let rightButtons = [guidedBar.openButton, guidedBar.pageButton,
+                                        guidedBar.pickButton, guidedBar.imagesButton]
+                    let rightSteps = zip(rightButtons, rightButtons.dropFirst()).map { pair in
+                        pair.1.frame.minX - pair.0.frame.maxX
+                    }
+                    check("espacement des icônes de droite à \(Int(GuidedChrome.rightButtonSpacing)) pt",
+                          rightSteps.allSatisfy { abs($0 - GuidedChrome.rightButtonSpacing) < 0.5 })
+                    let pill = guidedBar.debugAddressPill
+                    check("texte de recherche aligné à gauche",
+                          guidedBar.addressField.alignment == .left)
+                    check("champ de recherche à gauche comme initialement",
+                          abs(pill.field.frame.minX - GuidedChrome.addressFieldLeftInset) < 0.5
+                            && abs(pill.field.frame.maxX
+                                   - (pill.bounds.maxX - GuidedChrome.addressFieldRightInset)) < 0.5)
+                    check("champ de recherche centré verticalement",
+                          abs(pill.field.frame.midY - pill.bounds.midY) < 0.5)
+                    check("texte de recherche réduit d'1/3",
+                          abs((pill.field.font?.pointSize ?? 0) - GuidedChrome.searchTextSize) < 0.01)
+                    check("pastille suivie au survol", !pill.trackingAreas.isEmpty)
+                    check("champ compris dans la pastille", pill.bounds.contains(pill.field.frame))
+                    check("barre de recherche inactive sans survol", pill.layer?.borderWidth == 0)
+                    pill.debugSetHovering(true)
+                    let pillColor = pill.layer?.borderColor.flatMap { NSColor(cgColor: $0) }
+                    check("barre de recherche active au survol",
+                          pill.layer?.borderWidth == 2
+                            && pillColor?.isEqual(LauncherPalette.coral) == true)
+                    pill.debugSetHovering(false)
+                    check("barre de recherche inactive après survol", pill.layer?.borderWidth == 0)
+                    // Real sequence: hover, click into the field, move the mouse
+                    // away while the caret keeps blinking.
+                    pill.debugSetHovering(true)
+                    window.makeFirstResponder(guidedBar.addressField)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                    pill.debugSetHovering(false)
+                    let editingColor = pill.layer?.borderColor.flatMap { NSColor(cgColor: $0) }
+                    check("barre de recherche active pendant l'édition",
+                          pill.layer?.borderWidth == 2
+                            && editingColor?.isEqual(LauncherPalette.coral) == true)
+                    window.makeFirstResponder(nil)
+                    RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+                    check("barre de recherche inactive après édition",
+                          pill.layer?.borderWidth == 0)
+                } else {
+                    check("barre guidée typée", false)
+                }
+            } else {
+                check("contenu guidé lisible", false)
+            }
+            window.setContentSize(NSSize(width: 980, height: 620))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            for (name, type, nativeOffset) in lightTypes {
+                guard let button = window.standardWindowButton(type) else { continue }
+                let expectedX = GuidedChrome.trafficLightLeftInset + nativeOffset
+                check("feu guidé \(name) après resize",
+                      abs(button.frame.origin.y - expectedY) < 0.5
+                        && abs(button.frame.origin.x - expectedX) < 0.5)
+            }
+            window.setContentSize(NSSize(width: 900, height: 560))
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            if let content = window.contentView as? GuidedContentView,
+               let topBar = content.topBar as? GuidedTopBar {
+                check("barre guidée à \(String(format: "%.2f", GuidedChrome.topBarHeight).replacingOccurrences(of: ".", with: ",")) pt sur 900 de large",
+                      abs(topBar.frame.height - GuidedChrome.topBarHeight) < 0.5)
+                let spacing = topBar.debugSpacingFrames
+                let left = GuidedChrome.trafficLightLeftInset
+                    + GuidedChrome.trafficLightSpacing * 2
+                    + GuidedChrome.trafficLightHeight
+                    + GuidedChrome.headerSpacing
+                check("espacement 16 à 900 de large",
+                      abs(spacing.nav.minX - left) < 0.5
+                        && abs(spacing.pill.minX - spacing.nav.maxX - GuidedChrome.headerSpacing) < 0.5
+                        && abs(spacing.right.minX - spacing.pill.maxX - GuidedChrome.headerSpacing) < 0.5
+                        && abs(topBar.bounds.width - spacing.right.maxX - GuidedChrome.headerSpacing) < 0.5)
+            } else {
+                check("contenu guidé à 900 de large", false)
+            }
+            window.close()
+        } else {
+            check("fenêtre guidée avec feux natifs", false)
+        }
 
         if arguments.contains("--network") {
             networkChecks(settings: settings, ytdlp: ytdlp)
         }
 
         print(failures == 0 ? "RÉSULTAT : OK" : "RÉSULTAT : \(failures) échec(s)")
+        // Screenshot helper: keep the real windows on screen long enough to
+        // capture them; the normal self-test exits immediately.
+        if let hold = ProcessInfo.processInfo.environment["TAKEIT_SCREENSHOT_HOLD"],
+           let seconds = Double(hold), seconds > 0 {
+            RunLoop.current.run(until: Date().addingTimeInterval(seconds))
+        }
         exit(failures == 0 ? 0 : 1)
     }
 

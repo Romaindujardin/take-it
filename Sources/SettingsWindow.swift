@@ -40,6 +40,9 @@ final class SettingsWindowController: NSWindowController, NSTextViewDelegate {
                               backing: .buffered,
                               defer: false)
         window.title = "Réglages"
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = LauncherPalette.cream
+        window.appearance = NSAppearance(named: .aqua)
         window.minSize = NSSize(width: 580, height: 520)
         super.init(window: window)
         buildContent()
@@ -63,6 +66,7 @@ final class SettingsWindowController: NSWindowController, NSTextViewDelegate {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
         scroll.borderType = .noBorder
 
         let document = FlippedView()

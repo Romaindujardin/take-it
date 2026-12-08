@@ -720,6 +720,9 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
                               backing: .buffered,
                               defer: false)
         window.title = "Images — Take It"
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = LauncherPalette.cream
+        window.appearance = NSAppearance(named: .aqua)
         // Narrower widths would make the header buttons overlap the count.
         window.minSize = NSSize(width: 720, height: 440)
         // The guided browser keeps this controller: AppKit must not release the
@@ -745,6 +748,8 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
     private func buildContent() {
         guard let window else { return }
         let root = ImageBrowserRootView(frame: NSRect(x: 0, y: 0, width: 1000, height: 680))
+        root.wantsLayer = true
+        root.layer?.backgroundColor = LauncherPalette.cream.cgColor
         root.onLayout = { [weak self] in self?.layoutContent() }
 
         titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
@@ -764,6 +769,7 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
         scroll.documentView = grid
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
+        scroll.contentView.drawsBackground = false
         scroll.borderType = .noBorder
         scroll.autohidesScrollers = true
 
