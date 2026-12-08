@@ -31,24 +31,13 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
   <img src="docs/screenshots/main.png" width="860" alt="Take It window: a queue with active downloads, a quality choice, post-processing and queued items">
 </p>
 
-<table align="center">
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/guided.png" width="400" alt="Guided extraction: a film page next to the list of detected media">
-    </td>
-    <td width="50%" align="center" valign="top">
-      <img src="docs/screenshots/images.png" width="400" alt="Page images panel with ten thumbnails, seven of them selected">
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center" valign="top">
-      <sub><b>Guided extraction</b> — detected media from a page session</sub>
-    </td>
-    <td width="50%" align="center" valign="top">
-      <sub><b>Page images</b> — preview, multi-select, export</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/guided.png" width="400" alt="Guided extraction: a film page next to the list of detected media">
+  &nbsp;&nbsp;&nbsp;
+  <img src="docs/screenshots/images.png" width="400" alt="Page images panel with ten thumbnails, seven of them selected">
+</p>
+
+<p align="center"><sub><b>Guided extraction</b> — detected media from a page session &nbsp;·&nbsp; <b>Page images</b> — preview, multi-select, export</sub></p>
 
 <p align="center"><sub>Screenshots show the real app with a sample queue and a demo film page.</sub></p>
 
