@@ -1299,6 +1299,11 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
 
 // MARK: - Guided chrome
 
+/// A badge label that lets clicks fall through to the button underneath.
+final class BadgeLabel: NSTextField {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 final class GuidedTopBar: NSView {
     let backButton = ClosureButton(symbol: "chevron.left") {}
     let forwardButton = ClosureButton(symbol: "chevron.right") {}
@@ -1308,8 +1313,8 @@ final class GuidedTopBar: NSView {
     let pickButton = NSButton(title: "Sélection", target: nil, action: nil)
     let imagesButton = ClosureButton(symbol: "photo.on.rectangle",
                                      tooltip: "Images de la page (export)") {}
-    /// The little count pill next to the picture icon.
-    let imagesCount = NSTextField(labelWithString: "")
+    /// The count badge that overlaps the picture icon.
+    let imagesCount = BadgeLabel(labelWithString: "")
     private(set) var imageCount = 0
     let pageButton = ClosureButton(title: "Page +") {}
 
@@ -1334,8 +1339,9 @@ final class GuidedTopBar: NSView {
         imagesCount.alignment = .center
         imagesCount.textColor = .white
         imagesCount.wantsLayer = true
-        imagesCount.layer?.cornerRadius = 7
+        imagesCount.layer?.cornerRadius = 7.5
         imagesCount.layer?.masksToBounds = true
+        imagesCount.layer?.backgroundColor = NSColor.systemRed.cgColor
         imagesCount.isHidden = true
         // The button's accessibility label already announces the count.
         imagesCount.setAccessibilityElement(false)
@@ -1374,17 +1380,17 @@ final class GuidedTopBar: NSView {
         pickButton.frame = NSRect(x: right - pickWidth, y: y, width: pickWidth, height: controlHeight)
         right -= pickWidth + gap
         let imagesWidth: CGFloat = 28
-        let countWidth = imagesCount.isHidden ? 0 : imageCountWidth()
-        let imagesGroup = imagesWidth + (countWidth > 0 ? 4 + countWidth : 0)
-        imagesButton.frame = NSRect(x: right - imagesGroup, y: y, width: imagesWidth, height: controlHeight)
-        if countWidth > 0 {
-            imagesCount.frame = NSRect(x: right - countWidth,
-                                       y: y + (controlHeight - 14) / 2,
-                                       width: countWidth, height: 14)
-        } else {
+        imagesButton.frame = NSRect(x: right - imagesWidth, y: y, width: imagesWidth, height: controlHeight)
+        if imagesCount.isHidden {
             imagesCount.frame = .zero
+        } else {
+            let size = imageCountSize()
+            imagesCount.frame = NSRect(x: imagesButton.frame.maxX - size.width + 3,
+                                       y: imagesButton.frame.minY - 3,
+                                       width: size.width,
+                                       height: size.height)
         }
-        right -= imagesGroup + gap
+        right -= imagesWidth + gap
         let openWidth: CGFloat = 62
         openButton.frame = NSRect(x: right - openWidth, y: y, width: openWidth, height: controlHeight)
         right -= openWidth + gap
@@ -1392,27 +1398,22 @@ final class GuidedTopBar: NSView {
         addressField.frame = NSRect(x: x, y: y, width: max(140, right - x), height: controlHeight)
     }
 
-    private func imageCountWidth() -> CGFloat {
+    private func imageCountSize() -> NSSize {
         let text = imagesCount.stringValue as NSString
         let font = imagesCount.font ?? NSFont.systemFont(ofSize: 9, weight: .bold)
-        return max(18, ceil(text.size(withAttributes: [.font: font]).width) + 9)
+        let width = ceil(text.size(withAttributes: [.font: font]).width) + 7
+        return NSSize(width: max(15, width), height: 15)
     }
 
-    /// Shows the detected picture count right next to the icon, with a pop
-    /// when it grows. Zero hides the pill entirely.
+    /// Shows the detected picture count as a badge over the icon, with a pop
+    /// when it grows. Zero hides the badge entirely.
     func setImageCount(_ count: Int) {
         let changed = count != imageCount
         imageCount = count
         imagesCount.stringValue = count > 99 ? "99+" : "\(count)"
         imagesCount.isHidden = count == 0
-        let accent = NSColor.controlAccentColor
-        imagesCount.layer?.backgroundColor = accent.cgColor
-        if let rgb = accent.usingColorSpace(.sRGB) {
-            let luminance = 0.2126 * rgb.redComponent
-                + 0.7152 * rgb.greenComponent
-                + 0.0722 * rgb.blueComponent
-            imagesCount.textColor = luminance > 0.65 ? .black : .white
-        }
+        imagesCount.layer?.backgroundColor = NSColor.systemRed.cgColor
+        imagesCount.textColor = .white
         if changed, count > 0,
            !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
            let layer = imagesCount.layer {

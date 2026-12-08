@@ -1,5 +1,4 @@
 <div align="center">
-  <img src="docs/logo.png" width="560" alt="take▸it — Take It">
   <h1>Take It</h1>
   <p><strong>Video and audio downloader for macOS.</strong></p>
   <p>Source-available code (Apache 2.0 + Commons Clause).</p>
