@@ -32,9 +32,9 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/guided.png" width="400" alt="Guided extraction: a film page next to the list of detected media">
+  <img src="docs/screenshots/guided.png" width="400" align="top" alt="Guided extraction: a film page next to the list of detected media">
   &nbsp;&nbsp;&nbsp;
-  <img src="docs/screenshots/images.png" width="400" alt="Page images panel with ten thumbnails, seven of them selected">
+  <img src="docs/screenshots/images.png" width="400" align="top" alt="Page images panel with ten thumbnails, seven of them selected">
 </p>
 
 <p align="center"><sub><b>Guided extraction</b> — detected media from a page session &nbsp;·&nbsp; <b>Page images</b> — preview, multi-select, export</sub></p>
