@@ -242,6 +242,25 @@ enum SelfTest {
         check("historique : options de conservation",
               HistoryPolicy.options == [1, 5, 15, 30, 0])
 
+        let badgeBar = GuidedTopBar(frame: NSRect(x: 0, y: 0, width: 1180, height: 42))
+        badgeBar.setImageCount(0)
+        badgeBar.layout()
+        check("badge d'images masqué à zéro", badgeBar.imagesCount.isHidden)
+        badgeBar.setImageCount(12)
+        badgeBar.layout()
+        let badgeFrame = badgeBar.imagesCount.frame
+        check("badge d'images visible dans la barre",
+              !badgeBar.imagesCount.isHidden
+                && badgeFrame.minX >= 0 && badgeFrame.maxX <= badgeBar.bounds.maxX
+                && badgeFrame.minY >= 0 && badgeFrame.maxY <= badgeBar.bounds.maxY)
+        check("badge d'images transparent aux clics",
+              badgeBar.imagesCount.hitTest(NSPoint(x: 2, y: 2)) == nil)
+        badgeBar.setImageCount(120)
+        badgeBar.layout()
+        check("badge d'images plafonné à 99+",
+              badgeBar.imagesCount.stringValue == "99+"
+                && badgeBar.imagesCount.frame.width > 15)
+
         if arguments.contains("--network") {
             networkChecks(settings: settings, ytdlp: ytdlp)
         }
