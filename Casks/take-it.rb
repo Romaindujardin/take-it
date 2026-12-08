@@ -1,6 +1,6 @@
 cask "take-it" do
-  version "1.0.0"
-  sha256 "0db9d0ea6da7b2309db902d980546ab6775a4095bfc757a326e184ce7ea513ed"
+  version "1.0.1"
+  sha256 "2dbcf9389a85a1d5e4746ce0d18496dc99aac23a5e0679cd59cf73f212be1cfa"
 
   url "https://github.com/Romaindujardin/take-it/releases/download/v#{version}/Take-It-#{version}-macos-arm64.zip"
   name "Take It"
