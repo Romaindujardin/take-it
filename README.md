@@ -113,7 +113,7 @@ cp -R "build/Take It.app" /Applications/
 
 ## Roadmap
 
-1.1.0 covers the single-link workflow end to end: extraction, guided sessions, page images, queue and history, format and quality choice, and the network controls needed on restrictive connections. The list below is the gap analysis for what comes next. Checked items ship today; unchecked items are candidates, not commitments, and there are no dates.
+1.2.0 keeps the single-link workflow end to end: extraction, guided sessions, page images, queue and history, format and quality choice, and the network controls needed on restrictive connections. The guided header now includes favorites, a reload island, and media-count badges. The list below is the gap analysis for what comes next. Checked items ship today; unchecked items are candidates, not commitments, and there are no dates.
 
 ### Core downloads
 
