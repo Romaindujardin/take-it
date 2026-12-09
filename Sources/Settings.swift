@@ -74,6 +74,7 @@ struct AppSettings: Codable, Equatable {
     static var settingsFile: URL { supportDirectory.appendingPathComponent("settings.json") }
     static var queueFile: URL { supportDirectory.appendingPathComponent("queue.json") }
     static var historyFile: URL { supportDirectory.appendingPathComponent("history.json") }
+    static var bookmarksFile: URL { supportDirectory.appendingPathComponent("bookmarks.json") }
 
     static func load() -> AppSettings {
         guard let data = try? Data(contentsOf: settingsFile),

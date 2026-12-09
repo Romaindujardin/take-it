@@ -670,8 +670,9 @@ final class ImageBrowserRootView: NSView {
 
 /// The image export panel: every picture detected in the page, with thumbnails,
 /// multi-selection and a download that saves them next to the media downloads.
-final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
-    static let identifier = NSUserInterfaceItemIdentifier("takeit.images")
+final class ImageBrowserPanelController: NSViewController {
+    /// The bubble is anchored to the toolbar icon, not opened as a window.
+    static let popoverSize = NSSize(width: 620, height: 560)
 
     /// Pictures of the page, newest first.
     var imagesProvider: (() -> [PageImage])?
@@ -695,6 +696,8 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
                                              tooltip: "Rechercher les images à nouveau") {}
     private let folderButton = ClosureButton(title: "Dossier") {}
     private let separator = NSBox()
+    /// Queried before refreshing, so a closed bubble does no background work.
+    var isPresented: (() -> Bool)?
 
     private var currentImages: [PageImage] = []
     private var currentURLs: [String] = []
@@ -715,24 +718,8 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
     private var downloadEpoch = 0
 
     init() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 680),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered,
-                              defer: false)
-        window.title = "Images — Take It"
-        window.titlebarAppearsTransparent = true
-        window.backgroundColor = LauncherPalette.cream
-        window.appearance = NSAppearance(named: .aqua)
-        // Narrower widths would make the header buttons overlap the count.
-        window.minSize = NSSize(width: 720, height: 440)
-        // The guided browser keeps this controller: AppKit must not release the
-        // window when the user closes it, so it can be shown again.
-        window.isReleasedWhenClosed = false
-        window.identifier = Self.identifier
-        super.init(window: window)
-        window.delegate = self
+        super.init(nibName: nil, bundle: nil)
         buildContent()
-        window.center()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -746,8 +733,7 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Content
 
     private func buildContent() {
-        guard let window else { return }
-        let root = ImageBrowserRootView(frame: NSRect(x: 0, y: 0, width: 1000, height: 680))
+        let root = ImageBrowserRootView(frame: NSRect(origin: .zero, size: Self.popoverSize))
         root.wantsLayer = true
         root.layer?.backgroundColor = LauncherPalette.cream.cgColor
         root.onLayout = { [weak self] in self?.layoutContent() }
@@ -784,14 +770,14 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
                      rescanButton, scroll, separator, statusLabel, folderButton] as [NSView] {
             root.addSubview(view)
         }
-        window.contentView = root
+        view = root
 
         updateChrome()
         layoutContent()
     }
 
     private func layoutContent() {
-        guard let root = window?.contentView else { return }
+        guard let root = view as? ImageBrowserRootView else { return }
         let bounds = root.bounds
         let header: CGFloat = 46
         let footer: CGFloat = 38
@@ -833,24 +819,27 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
 
     // MARK: Lifecycle
 
-    func show() {
-        refresh(force: true)
-        loadSessionCookies()
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+    /// A reopened bubble shows the current page, never the previous grid.
+    /// Cookies are loaded first so the grid and its previews are built once.
+    func prepareForPopover() {
+        view.frame = NSRect(origin: .zero, size: Self.popoverSize)
+        loadSessionCookies { [weak self] in
+            self?.refresh(force: true)
+        }
     }
 
     /// Coalesces the burst of pictures a page sends while it loads. A closed
-    /// panel does not rebuild or fetch previews for a window nobody sees.
+    /// bubble does not rebuild or fetch previews for a window nobody sees.
     func scheduleRefresh() {
-        guard let window, window.isVisible else { return }
+        guard isPresented?() == true else { return }
         refreshItem?.cancel()
         let item = DispatchWorkItem { [weak self] in self?.refresh() }
         refreshItem = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
     }
 
-    func windowWillClose(_ notification: Notification) {
+    /// Called when the guided window closes: no download should outlive it.
+    func cancelPendingWork() {
         refreshItem?.cancel()
         // A cookies callback still in flight belongs to the closed panel.
         downloadEpoch += 1
@@ -865,10 +854,6 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
             if case .downloading = status { return .idle }
             return status
         }
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        layoutGrid()
     }
 
     // MARK: Refresh
@@ -948,12 +933,15 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
         return result
     }
 
-    private func loadSessionCookies() {
-        guard let cookiesProvider else { return }
+    private func loadSessionCookies(then completion: @escaping () -> Void) {
+        guard let cookiesProvider else {
+            completion()
+            return
+        }
         cookiesProvider { [weak self] cookies in
             guard let self else { return }
             self.sessionCookies = cookies
-            self.rebuildTiles()
+            completion()
         }
     }
 
@@ -1127,7 +1115,7 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
                                           location: NSPoint(x: 5, y: 5),
                                           modifierFlags: [],
                                           timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: window?.windowNumber ?? 0,
+                                          windowNumber: view.window?.windowNumber ?? 0,
                                           context: nil,
                                           eventNumber: 0,
                                           clickCount: 1,
@@ -1136,5 +1124,17 @@ final class ImageBrowserWindowController: NSWindowController, NSWindowDelegate {
         } else {
             tile.click()
         }
+    }
+
+    /// Renders the bubble in its normal (non-hold) state, so captures can show
+    /// whether previews really painted instead of only counting loaded images.
+    func debugCapture(to path: String) -> Bool {
+        view.layoutSubtreeIfNeeded()
+        view.displayIfNeeded()
+        guard view.bounds.width > 0, view.bounds.height > 0,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let data = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? data.write(to: URL(fileURLWithPath: path))) != nil
     }
 }

@@ -121,12 +121,14 @@ final class JobRowView: NSView {
     private let progress = LauncherProgressBar()
     private let spinner = NSProgressIndicator()
     private let thumb = NSImageView()
+    private let thumbContainer = NSView()
     private let actions = NSStackView()
     private let qualityRow = NSStackView()
     private let qualityPopup = NSPopUpButton()
     private let startButton = ClosureButton(title: "Démarrer") {}
     /// Tells the window to confirm that this job has just been launched.
     var onLaunch: ((String) -> Void)?
+    var debugThumbFrame: NSRect { thumb.convert(thumb.bounds, to: self) }
 
     init() {
         super.init(frame: .zero)
@@ -143,8 +145,17 @@ final class JobRowView: NSView {
         thumb.layer?.cornerRadius = 8
         thumb.layer?.masksToBounds = true
         thumb.layer?.backgroundColor = LauncherPalette.thumb.cgColor
-        thumb.widthAnchor.constraint(equalToConstant: 84).isActive = true
-        thumb.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        // The row stack stretches its arranged views to the tallest one. Keep
+        // the preview at 84 x 48 in a 56 pt container, so it never touches
+        // the card; the fixed size is applied in layout().
+        thumb.translatesAutoresizingMaskIntoConstraints = true
+        thumb.autoresizingMask = []
+        thumbContainer.translatesAutoresizingMaskIntoConstraints = false
+        thumbContainer.addSubview(thumb)
+        NSLayoutConstraint.activate([
+            thumbContainer.widthAnchor.constraint(equalToConstant: 84),
+            thumbContainer.heightAnchor.constraint(equalToConstant: 56)
+        ])
 
         titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
         titleLabel.textColor = LauncherPalette.ink
@@ -216,7 +227,7 @@ final class JobRowView: NSView {
         actions.alignment = .top
         actions.setContentHuggingPriority(.defaultHigh, for: .horizontal)
 
-        let row = NSStackView(views: [thumb, text, makeSpacer(), actions])
+        let row = NSStackView(views: [thumbContainer, text, makeSpacer(), actions])
         row.orientation = .horizontal
         row.spacing = 10
         row.alignment = .centerY
@@ -237,6 +248,14 @@ final class JobRowView: NSView {
 
     override func updateLayer() {
         layer?.backgroundColor = LauncherPalette.card.cgColor
+    }
+
+    override func layout() {
+        super.layout()
+        let size = NSSize(width: 84, height: 48)
+        thumb.frame = NSRect(x: (thumbContainer.bounds.width - size.width) / 2,
+                             y: (thumbContainer.bounds.height - size.height) / 2,
+                             width: size.width, height: size.height)
     }
 
     func update(job: MediaJob) {

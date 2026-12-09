@@ -190,10 +190,76 @@ struct MediaCandidate: Identifiable, Equatable {
         case "fetch", "xhr": return "réseau"
         case "element": return "lecteur"
         case "link": return "lien"
-        case "pick": return "sélection"
         case "popup": return "pop-up"
         case "navigation": return "navigation"
         default: return kind
+        }
+    }
+}
+
+// MARK: - Guided bookmarks
+
+struct GuidedBookmark: Codable, Equatable, Identifiable {
+    var id = UUID()
+    var url: String
+    var title: String
+    var addedAt = Date()
+}
+
+/// Links saved from the guided browser. Stored beside the queue and history,
+/// so smoke runs stay in their temporary support folder.
+final class BookmarkStore {
+    static let shared = BookmarkStore()
+
+    private(set) var items: [GuidedBookmark] = []
+
+    private init() {
+        load()
+    }
+
+    func contains(_ url: String) -> Bool {
+        items.contains { $0.url == url }
+    }
+
+    /// Adds the page, or removes it when it is already saved.
+    /// Returns true when the page is now bookmarked.
+    @discardableResult
+    func toggle(url: String, title: String) -> Bool {
+        guard !url.isEmpty else { return false }
+        if let index = items.firstIndex(where: { $0.url == url }) {
+            items.remove(at: index)
+            save()
+            return false
+        }
+        items.insert(GuidedBookmark(url: url, title: title), at: 0)
+        save()
+        return true
+    }
+
+    func remove(url: String) {
+        items.removeAll { $0.url == url }
+        save()
+    }
+
+    func removeAll() {
+        items.removeAll()
+        save()
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: AppSettings.bookmarksFile),
+              let decoded = try? JSONDecoder().decode([GuidedBookmark].self, from: data) else {
+            items = []
+            return
+        }
+        items = decoded
+    }
+
+    private func save() {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(items) {
+            try? data.write(to: AppSettings.bookmarksFile, options: .atomic)
         }
     }
 }

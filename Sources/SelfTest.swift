@@ -156,8 +156,8 @@ enum SelfTest {
               decodedJob?.url == "https://x.test/a.mp4" && decodedJob?.status == .queued)
 
         let model = BrowserModel()
-        model.addCandidate(url: "blob:https://example.com/9d1e", kind: "pick", page: nil, note: nil)
-        model.addCandidate(url: "https://example.com/media/a.mp4", kind: "pick", page: nil, note: nil)
+        model.addCandidate(url: "blob:https://example.com/9d1e", kind: "element", page: nil, note: nil)
+        model.addCandidate(url: "https://example.com/media/a.mp4", kind: "element", page: nil, note: nil)
         check("candidat blob refusé",
               model.candidates.count == 1 && model.candidates.first?.url == "https://example.com/media/a.mp4")
 
@@ -258,14 +258,71 @@ enum SelfTest {
         let imagesFrame = badgeBar.imagesButton.convert(badgeBar.imagesButton.bounds, to: badgeBar)
         check("badge d'images chevauche le bouton",
               badgeFrame.intersects(imagesFrame))
+        check("badge d'images réduit ne cache pas le pictogramme",
+              !badgeFrame.contains(NSPoint(x: imagesFrame.midX, y: imagesFrame.midY)))
         check("badge d'images transparent aux clics",
               badgeBar.imagesCount.hitTest(NSPoint(x: 2, y: 2)) == nil)
         badgeBar.setImageCount(120)
         badgeBar.layout()
         check("badge d'images plafonné à 99+",
               badgeBar.imagesCount.stringValue == "99+"
-                && badgeBar.imagesCount.frame.width > 30
+                && badgeBar.imagesCount.frame.width > GuidedChrome.badgeSize
                 && abs(badgeBar.imagesCount.frame.height - GuidedChrome.badgeSize) < 0.5)
+        check("badge 99+ ne couvre pas toute l'icône",
+              badgeBar.imagesCount.frame.intersection(imagesFrame).width <= 12.5)
+
+        // The downloads icon carries the same kind of badge; it appears only
+        // when the media column is hidden and the icon is on screen.
+        badgeBar.setDownloadsReveal(0)
+        badgeBar.setMediaCount(12)
+        badgeBar.layout()
+        check("badge de médias masqué quand la colonne est visible",
+              badgeBar.downloadsCount.isHidden)
+        badgeBar.setDownloadsReveal(0.5)
+        badgeBar.setMediaCount(12)
+        badgeBar.layout()
+        check("badge de médias caché pendant la fermeture",
+              badgeBar.downloadsCount.isHidden)
+        badgeBar.setDownloadsReveal(1)
+        badgeBar.layout()
+        let mediaBadgeFrame = badgeBar.downloadsCount.frame
+        let downloadFrame = badgeBar.downloadButton.convert(badgeBar.downloadButton.bounds,
+                                                            to: badgeBar)
+        check("badge de médias visible avec le téléchargement",
+              !badgeBar.downloadsCount.isHidden
+                && !badgeBar.downloadButton.isHidden
+                && mediaBadgeFrame.minX >= 0 && mediaBadgeFrame.maxX <= badgeBar.bounds.maxX
+                && mediaBadgeFrame.minY >= 0 && mediaBadgeFrame.maxY <= badgeBar.bounds.maxY)
+        check("badge de médias chevauche le bouton téléchargement",
+              mediaBadgeFrame.intersects(downloadFrame))
+        check("badge de médias réduit ne cache pas le pictogramme",
+              !mediaBadgeFrame.contains(NSPoint(x: downloadFrame.midX,
+                                                y: downloadFrame.midY)))
+        badgeBar.setMediaCount(120)
+        badgeBar.layout()
+        check("badge de médias plafonné à 99+",
+              badgeBar.downloadsCount.stringValue == "99+"
+                && badgeBar.downloadsCount.frame.width > GuidedChrome.badgeSize
+                && abs(badgeBar.downloadsCount.frame.height - GuidedChrome.badgeSize) < 0.5)
+        check("badge médias 99+ ne couvre pas toute l'icône",
+              badgeBar.downloadsCount.frame.intersection(downloadFrame).width <= 12.5)
+        badgeBar.setMediaCount(0)
+        badgeBar.layout()
+        check("badge de médias masqué à zéro", badgeBar.downloadsCount.isHidden)
+        badgeBar.setDownloadsReveal(0)
+        badgeBar.layout()
+        check("badge de médias masqué avec la colonne", badgeBar.downloadsCount.isHidden)
+
+        let jobRow = JobRowView()
+        jobRow.frame = NSRect(x: 0, y: 0, width: 800, height: 72)
+        jobRow.update(job: MediaJob(url: "https://example.com/preview.mp4"))
+        jobRow.layoutSubtreeIfNeeded()
+        let jobThumb = jobRow.debugThumbFrame
+        check("vignette de la file espacée en haut et en bas",
+              abs(jobThumb.height - 48) < 0.5
+                && jobThumb.minY >= 11
+                && jobRow.bounds.height - jobThumb.maxY >= 11,
+              "cadre \(jobThumb) dans \(jobRow.bounds)")
 
         let rowCenter = GuidedChrome.topInset + GuidedChrome.controlHeight / 2
         let lightTop = GuidedChrome.trafficLightTitlebarHeight
@@ -324,7 +381,10 @@ enum SelfTest {
                     check("espacement du header à \(Int(GuidedChrome.headerSpacing)) pt",
                           abs(spacing.nav.minX - lightRight - GuidedChrome.headerSpacing) < 0.5
                             && abs(spacing.pill.minX - spacing.nav.maxX - GuidedChrome.headerSpacing) < 0.5
-                            && abs(spacing.right.minX - spacing.pill.maxX - GuidedChrome.headerSpacing) < 0.5
+                            && abs(guidedBar.debugReloadIslandFrame.minX - spacing.pill.maxX
+                                   - GuidedChrome.addressBackGap) < 0.5
+                            && abs(spacing.right.minX - guidedBar.debugReloadIslandFrame.maxX
+                                   - GuidedChrome.headerSpacing) < 0.5
                             && abs(guidedBar.bounds.width - spacing.right.maxX - GuidedChrome.headerSpacing) < 0.5
                             && abs(GuidedChrome.topInset - lightTop / 2) < 0.01
                             && abs(GuidedChrome.bottomInset - GuidedChrome.headerSpacing) < 0.5)
@@ -334,25 +394,160 @@ enum SelfTest {
                             && abs(spacing.pill.minY - GuidedChrome.topInset) < 0.5
                             && abs(spacing.pill.height - GuidedChrome.controlHeight) < 0.5
                             && abs(spacing.right.minY - GuidedChrome.topInset) < 0.5
-                            && abs(spacing.right.height - GuidedChrome.controlHeight) < 0.5)
+                            && abs(spacing.right.height - GuidedChrome.controlHeight) < 0.5
+                            && abs(guidedBar.debugReloadIslandFrame.minY - GuidedChrome.topInset) < 0.5
+                            && abs(guidedBar.debugReloadIslandFrame.height - GuidedChrome.controlHeight) < 0.5)
                     let buttons = [guidedBar.backButton, guidedBar.forwardButton,
-                                   guidedBar.reloadButton, guidedBar.openButton,
-                                   guidedBar.pageButton, guidedBar.pickButton,
-                                   guidedBar.imagesButton]
+                                   guidedBar.reloadButton, guidedBar.settingsButton,
+                                   guidedBar.pageButton, guidedBar.muteButton,
+                                   guidedBar.panelButton, guidedBar.imagesButton,
+                                   guidedBar.downloadButton]
                     check("éléments du header réduits",
                           buttons.allSatisfy { abs($0.frame.width - GuidedChrome.buttonSize) < 0.5
                                                 && abs($0.frame.height - GuidedChrome.buttonSize) < 0.5 })
+                    check("trois icônes à gauche : retour, avancer, favoris",
+                          guidedBar.backButton.superview === guidedBar.forwardButton.superview
+                            && guidedBar.forwardButton.superview === guidedBar.pageButton.superview
+                            && guidedBar.backButton.frame.minX < guidedBar.forwardButton.frame.minX
+                            && guidedBar.forwardButton.frame.minX < guidedBar.pageButton.frame.minX
+                            && abs(guidedBar.backButton.frame.midY
+                                   - guidedBar.pageButton.frame.midY) < 0.5)
+                    check("actualisation seule après la recherche, alignée",
+                          guidedBar.reloadButton.superview !== guidedBar
+                            && guidedBar.debugReloadIslandFrame.minX
+                                > guidedBar.debugAddressPill.frame.maxX
+                            && abs(guidedBar.reloadButton.frame.midY
+                                   - GuidedChrome.controlHeight / 2) < 0.5
+                            && abs(guidedBar.debugReloadIslandFrame.minY
+                                   - GuidedChrome.topInset) < 0.5
+                            && abs(guidedBar.debugReloadIslandFrame.height
+                                   - GuidedChrome.controlHeight) < 0.5)
+                    check("livre câblé aux favoris",
+                          guidedBar.pageButton.target != nil
+                            && guidedBar.pageButton.toolTip == "Favoris"
+                            && guidedBar.pageButton.action.map(NSStringFromSelector)?.contains("showBookmarks") == true)
+                    check("téléchargement câblé",
+                          guidedBar.downloadButton.target != nil
+                            && guidedBar.downloadButton.action.map(NSStringFromSelector)?.contains("openDownloads") == true)
+                    check("téléchargements masqués quand le panneau est visible",
+                          guidedBar.downloadButton.isHidden)
                     check("icônes de gauche à \(Int(GuidedChrome.leftIconPointSize)) pt",
                           abs(GuidedChrome.leftIconPointSize - GuidedChrome.buttonSize / 2) < 0.01)
                     check("icônes de droite à \(String(format: "%.2f", GuidedChrome.rightIconPointSize).replacingOccurrences(of: ".", with: ",")) pt",
                           abs(GuidedChrome.rightIconPointSize - GuidedChrome.buttonSize * 2 / 3) < 0.01)
-                    let rightButtons = [guidedBar.openButton, guidedBar.pageButton,
-                                        guidedBar.pickButton, guidedBar.imagesButton]
+                    let rightButtons = [guidedBar.settingsButton, guidedBar.muteButton,
+                                        guidedBar.imagesButton, guidedBar.panelButton]
                     let rightSteps = zip(rightButtons, rightButtons.dropFirst()).map { pair in
                         pair.1.frame.minX - pair.0.frame.maxX
                     }
                     check("espacement des icônes de droite à \(Int(GuidedChrome.rightButtonSpacing)) pt",
                           rightSteps.allSatisfy { abs($0 - GuidedChrome.rightButtonSpacing) < 0.5 })
+                    check("panneau le plus à droite",
+                          rightButtons.allSatisfy { guidedBar.panelButton.frame.maxX >= $0.frame.maxX })
+
+                    check("icône réglages dans le header",
+                          guidedBar.settingsButton.toolTip?.contains("Réglages") == true)
+                    check("bouton panneau entouré en orange quand le panneau est visible",
+                          guidedBar.panelButton.panelVisible
+                            && guidedBar.panelButton.layer?.borderWidth == 2
+                            && (guidedBar.panelButton.layer?.borderColor.flatMap { NSColor(cgColor: $0) })?
+                                .isEqual(LauncherPalette.coral) == true)
+                    let rightWidthBefore = guidedBar.debugSpacingFrames.right.width
+                    guidedBar.panelButton.performClick(nil)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
+                    if let content = window.contentView as? GuidedContentView {
+                        content.layoutSubtreeIfNeeded()
+                        let rightWidthAfter = guidedBar.debugSpacingFrames.right.width
+                        check("panneau latéral masqué par le bouton",
+                              !guided.debugSidebarVisible()
+                                && content.sidebar?.isHidden == true
+                                && guidedBar.panelButton.layer?.borderWidth == 0
+                                && abs((content.webView?.frame.width ?? 0) - content.bounds.width) < 0.5
+                                && !guidedBar.downloadButton.isHidden
+                                && guidedBar.downloadButton.alphaValue > 0.99)
+                        check("barre d'icônes allongée d'un cran",
+                              abs(rightWidthAfter - rightWidthBefore
+                                    - (GuidedChrome.buttonSize + GuidedChrome.rightButtonSpacing)) < 0.5)
+                        check("panneau toujours le plus à droite, téléchargement avant lui",
+                              guidedBar.panelButton.frame.maxX > guidedBar.downloadButton.frame.maxX
+                                && guidedBar.panelButton.frame.maxX > guidedBar.imagesButton.frame.maxX)
+                        guided.debugAddCandidate("https://example.com/media/test.mp4")
+                        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                        content.layoutSubtreeIfNeeded()
+                        check("pastille de médias visible quand le panneau est fermé",
+                              !guidedBar.downloadsCount.isHidden
+                                && guidedBar.downloadsCount.stringValue == "1")
+                        guided.debugClickDownloadButton()
+                        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+                        check("bulle téléchargements ouverte",
+                              guided.debugDownloadsBubbleVisible())
+                        check("média détecté visible dans la bulle",
+                              guided.debugDownloadsCandidateCount() == 1)
+                        guided.debugCloseDownloadsBubble()
+                        guided.debugClearCandidates()
+                        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+                    }
+                    guidedBar.panelButton.performClick(nil)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
+                    if let content = window.contentView as? GuidedContentView {
+                        content.layoutSubtreeIfNeeded()
+                        check("panneau latéral rétabli",
+                              guided.debugSidebarVisible()
+                                && content.sidebar?.isHidden == false
+                                && guidedBar.panelButton.layer?.borderWidth == 2
+                                && guidedBar.downloadButton.isHidden
+                                && guidedBar.downloadsCount.isHidden)
+                    }
+                    guidedBar.muteButton.performClick(nil)
+                    check("son de la page coupé",
+                          guided.debugPageMuted()
+                            && guidedBar.muteButton.toolTip == "Rétablir le son de la page")
+                    guidedBar.muteButton.performClick(nil)
+                    check("son de la page rétabli",
+                          !guided.debugPageMuted()
+                            && guidedBar.muteButton.toolTip == "Couper le son de la page")
+                    // The toggle must reach the page's own media elements, not
+                    // just the button state, including a player in a child frame.
+                    let muteHTML = """
+                    <html><body>
+                    <video id="mute-test" muted="false"></video>
+                    <iframe id="mute-frame" srcdoc="<video id='frame-video'></video>"></iframe>
+                    </body></html>
+                    """
+                    guided.debugLoad(html: muteHTML)
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.8))
+                    guided.debugClickMuteButton()
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+                    let mutedPage = Self.awaitBoolean(guided, script: "(function(){var v=document.getElementById('mute-test');return v ? v.muted : null;})()")
+                    let mutedFrame = Self.awaitBoolean(guided, script: "(function(){var f=document.getElementById('mute-frame');try{return f.contentWindow.document.getElementById('frame-video').muted;}catch(e){return null;}})()")
+                    check("le son est réellement coupé dans la page", mutedPage == true)
+                    check("le son est réellement coupé dans le cadre", mutedFrame == true)
+                    guided.debugClickMuteButton()
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+                    let unmutedPage = Self.awaitBoolean(guided, script: "(function(){var v=document.getElementById('mute-test');return v ? v.muted : null;})()")
+                    let unmutedFrame = Self.awaitBoolean(guided, script: "(function(){var f=document.getElementById('mute-frame');try{return f.contentWindow.document.getElementById('frame-video').muted;}catch(e){return null;}})()")
+                    check("le son est réellement rétabli dans la page", unmutedPage == false)
+                    check("le son est réellement rétabli dans le cadre", unmutedFrame == false)
+                    // A late DOM mutation must not replay the mute into the frame.
+                    guided.debugRun("document.body.appendChild(document.createElement('span'))")
+                    RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+                    let frameAfterMutation = Self.awaitBoolean(guided, script: "(function(){var f=document.getElementById('mute-frame');try{return f.contentWindow.document.getElementById('frame-video').muted;}catch(e){return null;}})()")
+                    check("le cadre reste rétabli après une mutation", frameAfterMutation == false)
+                    guided.debugClearBookmarks()
+                    let emptyBookmarkMenu = guided.debugBookmarkMenuTitles()
+                    check("menu favoris propose la page",
+                          emptyBookmarkMenu.contains("Ajouter cette page aux favoris")
+                            && emptyBookmarkMenu.contains("Ajouter la page à la file de téléchargement")
+                            && emptyBookmarkMenu.contains("Aucun favori"))
+                    let bookmarked = guided.debugToggleCurrentBookmark()
+                    let filledBookmarkMenu = guided.debugBookmarkMenuTitles()
+                    check("favori ajouté par le livre",
+                          bookmarked == true && guided.debugBookmarkCount() == 1
+                            && filledBookmarkMenu.contains("Retirer cette page des favoris")
+                            && !filledBookmarkMenu.contains("Aucun favori"))
+                    let unbookmarked = guided.debugToggleCurrentBookmark()
+                    check("favori retiré par le livre",
+                          unbookmarked == false && guided.debugBookmarkCount() == 0)
                     let pill = guidedBar.debugAddressPill
                     check("texte de recherche aligné à gauche",
                           guidedBar.addressField.alignment == .left)
@@ -417,12 +612,46 @@ enum SelfTest {
                 check("espacement 16 à 900 de large",
                       abs(spacing.nav.minX - left) < 0.5
                         && abs(spacing.pill.minX - spacing.nav.maxX - GuidedChrome.headerSpacing) < 0.5
-                        && abs(spacing.right.minX - spacing.pill.maxX - GuidedChrome.headerSpacing) < 0.5
-                        && abs(topBar.bounds.width - spacing.right.maxX - GuidedChrome.headerSpacing) < 0.5)
+                        && abs(topBar.debugReloadIslandFrame.minX - spacing.pill.maxX
+                               - GuidedChrome.addressBackGap) < 0.5
+                        && abs(spacing.right.minX - topBar.debugReloadIslandFrame.maxX
+                               - GuidedChrome.headerSpacing) < 0.5
+                        && abs(topBar.bounds.width - spacing.right.maxX - GuidedChrome.headerSpacing) < 0.5
+                        && abs(topBar.debugReloadIslandFrame.minY - GuidedChrome.topInset) < 0.5)
             } else {
                 check("contenu guidé à 900 de large", false)
             }
-            window.close()
+            if let bar = (window.contentView as? GuidedContentView)?.topBar as? GuidedTopBar {
+                check("l'icône réglages est câblée",
+                      bar.settingsButton.target != nil && bar.settingsButton.action != nil)
+            }
+            // The top bar is reused across windows. Closing while the column is
+            // hidden must not leave the five-icon state on the next window.
+            if let bar = (window.contentView as? GuidedContentView)?.topBar as? GuidedTopBar {
+                bar.panelButton.performClick(nil)
+            }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35))
+            guided.debugCloseWindow()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+            guided.show()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.6))
+            if let reopened = guided.windowForTesting,
+               let reopenedContent = reopened.contentView as? GuidedContentView,
+               let reopenedBar = reopenedContent.topBar as? GuidedTopBar {
+                reopenedContent.layoutSubtreeIfNeeded()
+                let fourSlots = 4 * GuidedChrome.buttonSize
+                    + 3 * GuidedChrome.rightButtonSpacing + 2 * GuidedChrome.groupPadding
+                check("fenêtre rouverte avec la colonne visible",
+                      guided.debugSidebarVisible()
+                        && reopenedContent.sidebar?.isHidden == false
+                        && reopenedBar.downloadButton.isHidden
+                        && reopenedBar.downloadsCount.isHidden
+                        && reopenedBar.panelButton.layer?.borderWidth == 2
+                        && abs(reopenedBar.debugSpacingFrames.right.width - fourSlots) < 0.5)
+            } else {
+                check("fenêtre guidée rouverte", false)
+            }
+            guided.windowForTesting?.close()
         } else {
             check("fenêtre guidée avec feux natifs", false)
         }
@@ -439,6 +668,23 @@ enum SelfTest {
             RunLoop.current.run(until: Date().addingTimeInterval(seconds))
         }
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Runs one JavaScript expression in the guided page and waits for its
+    /// answer, so checks never pass on a state the page did not apply.
+    private static func awaitBoolean(_ browser: GuidedBrowserController,
+                                     script: String) -> Bool? {
+        var result: Bool?
+        var answered = false
+        browser.debugEvaluate(script) { value in
+            result = value as? Bool
+            answered = true
+        }
+        let deadline = Date().addingTimeInterval(2)
+        while !answered && Date() < deadline {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05))
+        }
+        return answered ? result : nil
     }
 
     private static func networkChecks(settings: AppSettings, ytdlp: String?) {

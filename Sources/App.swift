@@ -31,8 +31,6 @@ enum TakeItApplication {
         app.setActivationPolicy(.regular)
         if CommandLine.arguments.contains("--smoke"),
            !CommandLine.arguments.contains("--smoke-guided"),
-           !CommandLine.arguments.contains("--smoke-pick"),
-           !CommandLine.arguments.contains("--smoke-blob"),
            !CommandLine.arguments.contains("--smoke-images"),
            !CommandLine.arguments.contains("--smoke-popup"),
            !CommandLine.arguments.contains("--smoke-history"),
@@ -110,10 +108,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             runImageSmoke()
         } else if CommandLine.arguments.contains("--smoke-popup") {
             runPopupSmoke()
-        } else if CommandLine.arguments.contains("--smoke-blob") {
-            runBlobSmoke()
-        } else if CommandLine.arguments.contains("--smoke-pick") {
-            runPickSmoke()
         } else if CommandLine.arguments.contains("--smoke-guided") {
             runGuidedSmoke()
         }
@@ -620,27 +614,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func runPickSmoke() {
-        let html = """
-        <html><head><title>Test sélection</title></head>
-        <body style="background:#111;color:#eee;font-family:-apple-system">
-          <h1>Page de test</h1>
-          <video src="/media/precise-video.mp4" width="420" controls></video>
-        </body></html>
-        """
-        GuidedBrowserController.shared.debugLoad(html: html)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            GuidedBrowserController.shared.debugSimulatePick()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-            print("PICK_STATUS \(GuidedBrowserController.shared.debugStatus())")
-            let picks = GuidedBrowserController.shared.debugCandidates().filter { $0.originLabel == "sélection" }
-            print("PICK_CANDIDATES \(picks.count)")
-            for pick in picks { print("PICK_CANDIDATE \(pick.url)") }
-            NSApp.terminate(nil)
-        }
-    }
-
     /// Polls until `condition` is true or the timeout expires, then reports
     /// whether it was actually met. A timeout must never look like success.
     private func waitUntil(_ condition: @escaping () -> Bool,
@@ -676,6 +649,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         </body></html>
         """
         let browser = GuidedBrowserController.shared
+        // The image panel is a popover now: it needs the real window on screen
+        // to anchor to the toolbar button.
+        browser.show()
         browser.debugLoad(html: html)
         var failed = false
 
@@ -721,11 +697,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             browser.debugClickImagesButton()
             self.waitUntil({
-                browser.debugImagesWindowVisible() && browser.debugImageTileCount() == 3
+                browser.debugImagesPopoverVisible() && browser.debugImageTileCount() == 3
             }, timeout: 5) { shown in
-                print("IMAGE_WINDOW \(shown) tiles=\(browser.debugImageTileCount()) selected=\(browser.debugImageSelectedCount())")
-                guard shown, browser.debugImageSelectedCount() == 3 else {
-                    fail("panneau non affiché")
+                let cleanBubble = browser.debugImageBubbleIsClean()
+                print("IMAGE_POPOVER \(shown) tiles=\(browser.debugImageTileCount()) selected=\(browser.debugImageSelectedCount())")
+                print("IMAGE_GEOMETRY \(browser.debugImagePopoverGeometry()) clean=\(cleanBubble)")
+                guard shown, browser.debugImageSelectedCount() == 3, cleanBubble else {
+                    fail("panneau non affiché ou bulle incomplète")
                     return
                 }
 
@@ -735,6 +713,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard preview else {
                         fail("aucune vignette chargée")
                         return
+                    }
+                    // Screenshot helper: proves the previews paint in the bubble
+                    // during normal (non-hold) main-queue operation.
+                    if let path = ProcessInfo.processInfo.environment["TAKEIT_CAPTURE_IMAGES"],
+                       !path.isEmpty {
+                        let captured = browser.debugCaptureImagesPanel(to: path)
+                        print("IMAGE_CAPTURE \(captured) \(path)")
                     }
 
                     // Clicking a tile deselects its picture.
@@ -794,15 +779,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             try? FileManager.default.removeItem(at: directory)
 
                             // Closing and reopening must keep the selection.
-                            browser.debugCloseImagesWindow()
-                            self.waitUntil({ !browser.debugImagesWindowVisible() }, timeout: 3) { hidden in
+                            browser.debugCloseImagesPopover()
+                            self.waitUntil({ !browser.debugImagesPopoverVisible() }, timeout: 3) { hidden in
                                 guard hidden else {
                                     fail("panneau non fermé")
                                     return
                                 }
                                 browser.debugClickImagesButton()
                                 self.waitUntil({
-                                    browser.debugImagesWindowVisible()
+                                    browser.debugImagesPopoverVisible()
                                         && browser.debugImageTileCount() == 4
                                         && browser.debugImageSelectedCount() == 4
                                 }, timeout: 5) { reopened in
@@ -1057,29 +1042,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }
                 }
             }
-        }
-    }
-
-    /// A player exposing only a blob: URL must resolve to the sniffed manifest.
-    private func runBlobSmoke() {
-        let html = """
-        <html><head><title>Test blob</title></head>
-        <body style="background:#111;color:#eee;font-family:-apple-system">
-          <h1>Lecteur MSE</h1>
-          <video id="player" src="blob:https://example.com/9d1e7f" width="420" controls></video>
-          <script>fetch('/stream/content.m3u8').catch(function(){});</script>
-        </body></html>
-        """
-        GuidedBrowserController.shared.debugLoad(html: html)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-            GuidedBrowserController.shared.debugSimulatePick()
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) {
-            let picks = GuidedBrowserController.shared.debugCandidates().filter { $0.originLabel == "sélection" }
-            print("BLOB_STATUS \(GuidedBrowserController.shared.debugStatus())")
-            print("BLOB_CANDIDATES \(picks.count)")
-            for pick in picks { print("BLOB_CANDIDATE \(pick.url)") }
-            NSApp.terminate(nil)
         }
     }
 

@@ -44,8 +44,8 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 
 - **Acquisition** — URL field, paste, or drag-and-drop. Take It recognizes direct files, HLS/DASH manifests, web pages, and links that need an extractor. It also accepts `takeit://open?url=<encoded URL>`.
 - **yt-dlp coverage** — 1,000+ sites, video and audio, with direct files and HLS/DASH handled as well.
-- **Guided extraction** — an integrated WebKit browser with an address bar, back/forward/reload; it detects `video`/`audio` elements, `fetch`/XHR requests, HLS/DASH manifests, and iframes. **Sélection** (*Select*) highlights the page's clickable elements; one click adds the exact media.
-- **Page images** — an export panel with thumbnails, multi-select, and direct download.
+- **Guided extraction** — an integrated WebKit browser with an address bar, back/forward/reload; it detects `video`/`audio` elements, `fetch`/XHR requests, HLS/DASH manifests, and iframes. Back, forward, and the book sit in the left group; the book opens a favorites menu for the current page. The reload arrow sits alone after the address bar. The speaker button mutes the page, and the panel button slides the detected-media column away. While the column is hidden, a downloads button opens the same detected-media list in a bubble, with a red badge for the detected-media count.
+- **Page images** — an export bubble with thumbnails, multi-select, and direct download.
 - **Formats and quality** — 2160p, 1440p, 1080p, 720p, 480p, 360p, or best available; MP4, MP3, M4A, OPUS, FLAC, WAV; forced MP4 remux; HLS/DASH via ffmpeg.
 - **Queue** — 1–6 concurrent downloads, a persistent queue, cancel/retry/manual start/open in Finder, and percentage, speed, ETA, and byte counts. yt-dlp resumes `.part` files when the server allows it; direct HTTP downloads restart.
 - **Watchdogs** — a probe still running after 3 minutes is stopped; a download with no progress for 10 minutes is marked failed.
@@ -99,7 +99,7 @@ cp -R "build/Take It.app" /Applications/
 ## Usage
 
 1. Paste a URL (or drag it onto the window) and press **Télécharger** (Download; or Return).
-2. If the page needs a session, open **Extraction guidée** (Guided extraction, `⌘⇧B`), sign in, play the media, and pick it from the **Médias détectés** list. **Sélection** adds the exact element; **Images de la page** exports the page's images.
+2. If the page needs a session, open **Extraction guidée** (Guided extraction, `⌘⇧B`), sign in, play the media, and pick it from the **Médias détectés** list. The **book** saves the current page in the favorites menu. **Images de la page** opens the image export bubble; when the media column is hidden, the **downloads** button opens that list in a bubble.
 3. Choose a quality if the extractor exposes several.
 4. Find finished downloads in the queue or the history.
 
@@ -131,7 +131,7 @@ cp -R "build/Take It.app" /Applications/
 
 ### Workflow
 
-- [x] Guided WebKit extraction with session cookies, media sniffing and click-to-pick.
+- [x] Guided WebKit extraction with session cookies, media sniffing and bookmarks.
 - [x] Page images: thumbnails, multi-select and batch export.
 - [x] History kept apart from the queue, with 1/5/15/30-day or indefinite retention.
 - [ ] History tools: search, filter, export CSV/JSON and bulk re-download.

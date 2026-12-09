@@ -15,7 +15,7 @@ enum MediaSniffer {
       var HINT = /(videoplayback|master\.m3u8|playlist\.m3u8|manifest\.mpd|\/hls\/|\/dash\/)/i;
       // Ad and tracker hosts: their "media" is never the user's target.
       var IGNORED = /(^|\.)(adnxs\.com|doubleclick\.net|googlesyndication\.com|googleadservices\.com|2mdn\.net|scorecardresearch\.com|amazon-adsystem\.com|adform\.net|adsrvr\.org|pubmatic\.com|rubiconproject\.com|criteo\.(com|net)|taboola\.com|outbrain\.com|teads\.tv|smartadserver\.com|casalemedia\.com|openx\.net|33across\.com|yieldmo\.com|sharethrough\.com|moatads\.com|serving-sys\.com|tremorhub\.com|spotxchange\.com)$/i;
-      var state = window.__takeit = { seen: {}, pick: false, timer: null, hover: null, media: [] };
+      var state = window.__takeit = { seen: {}, muted: false, timer: null, media: [] };
 
       function looksMedia(url) {
         if (!url) return false;
@@ -35,7 +35,7 @@ enum MediaSniffer {
           var key = kind + '|' + abs;
           if (state.seen[key]) return;
           state.seen[key] = true;
-          if (kind !== 'pick' && state.media.indexOf(abs) < 0) {
+          if (state.media.indexOf(abs) < 0) {
             state.media.unshift(abs);
             if (state.media.length > 80) state.media.pop();
           }
@@ -66,6 +66,7 @@ enum MediaSniffer {
 
       function scan() {
         try {
+          if (state.muted) { applyMute(); broadcastMute(true); }
           document.querySelectorAll('video, audio').forEach(function (el) {
             if (el.currentSrc) considerElement(el.currentSrc, el.tagName);
             if (el.src) considerElement(el.src, el.tagName);
@@ -167,22 +168,55 @@ enum MediaSniffer {
         } catch (e) {}
       }
 
-      // Pick mode: crosshair cursor + live highlight of the element under the pointer.
-      function ensureStyle() {
-        if (document.getElementById('__takeit-style')) return;
-        var style = document.createElement('style');
-        style.id = '__takeit-style';
-        style.textContent = 'html.__takeit-pick, html.__takeit-pick *{cursor:crosshair !important;}' +
-          '.__takeit-hover{outline:2px solid #2f7bff !important;outline-offset:2px !important;background:rgba(47,123,255,0.10) !important;}';
-        (document.head || document.documentElement).appendChild(style);
+      // Page sound: the header's speaker button mutes every media element,
+      // including the ones the page adds after the click. Cross-origin frames
+      // cannot be reached directly, so the state is forwarded with postMessage.
+      function applyMute() {
+        document.querySelectorAll('video, audio').forEach(function (el) {
+          if (state.muted) el.muted = true;
+        });
       }
 
-      state.setPick = function (value) {
-        state.pick = !!value;
-        ensureStyle();
-        document.documentElement.classList.toggle('__takeit-pick', state.pick);
-        if (!state.pick && state.hover) { state.hover.classList.remove('__takeit-hover'); state.hover = null; }
+      function broadcastMute(value) {
+        try {
+          document.querySelectorAll('iframe, frame').forEach(function (frame) {
+            try {
+              if (frame.contentWindow) {
+                frame.contentWindow.postMessage({ __takeitMute: value }, '*');
+              }
+            } catch (e) {}
+          });
+        } catch (e) {}
+      }
+
+      state.setMuted = function (value) {
+        state.muted = !!value;
+        document.querySelectorAll('video, audio').forEach(function (el) {
+          el.muted = state.muted;
+        });
+        broadcastMute(state.muted);
+        if (!state.muted && state.muteObserver) {
+          state.muteObserver.disconnect();
+          state.muteObserver = null;
+        }
+        if (state.muted && !state.muteObserver) {
+          try {
+            state.muteObserver = new MutationObserver(function () {
+              if (!state.muted) return;
+              applyMute();
+              broadcastMute(true);
+            });
+            state.muteObserver.observe(document.documentElement,
+                                       { childList: true, subtree: true });
+          } catch (e) {}
+        }
       };
+
+      window.addEventListener('message', function (event) {
+        var data = event.data;
+        if (!data || typeof data.__takeitMute !== 'boolean') return;
+        state.setMuted(data.__takeitMute);
+      });
 
       var originalFetch = window.fetch;
       if (originalFetch) {
@@ -235,84 +269,6 @@ enum MediaSniffer {
         };
       } catch (e) {}
 
-      document.addEventListener('mouseover', function (event) {
-        if (!state.pick) return;
-        var target = event.target;
-        if (!target || !(target instanceof Element)) return;
-        if (state.hover === target) return;
-        if (state.hover) state.hover.classList.remove('__takeit-hover');
-        state.hover = target;
-        target.classList.add('__takeit-hover');
-      }, true);
-
-      document.addEventListener('mouseout', function () {
-        if (state.hover) { state.hover.classList.remove('__takeit-hover'); state.hover = null; }
-      }, true);
-
-      // Resolve what the user pointed at to a downloadable URL. Modern players
-      // expose a blob: URL; the real target is then the sniffed HLS/DASH manifest.
-      function resolveMedia(target) {
-        var list = [];
-        function add(value) {
-          if (!value) return;
-          try {
-            var abs = new URL(value, location.href).href;
-            if (!/^https?:/i.test(abs)) return;
-            if (IGNORED.test(new URL(abs).hostname)) return;
-            if (list.indexOf(abs) < 0) list.push(abs);
-          } catch (e) {}
-        }
-        var holder = target.closest('video, audio, source, a[href]');
-        if (holder) {
-          add(holder.currentSrc);
-          add(holder.src);
-          if (holder.tagName === 'A') {
-            if (looksMedia(holder.href)) add(holder.href);
-          } else {
-            add(holder.href);
-          }
-          if (holder.querySelectorAll) {
-            holder.querySelectorAll('source').forEach(function (s) {
-              add(s.src);
-              add(s.getAttribute('src'));
-            });
-          }
-        }
-        var dataHolder = target.closest('[data-src],[data-url],[data-video],[data-hls],[data-file]');
-        if (dataHolder) {
-          ['data-src', 'data-url', 'data-video', 'data-hls', 'data-file'].forEach(function (name) {
-            add(dataHolder.getAttribute(name));
-          });
-        }
-        if (!list.length) {
-          var style = getComputedStyle(target).backgroundImage || '';
-          var match = style.match(/url\(["']?([^"')]+)["']?\)/);
-          if (match) add(match[1]);
-        }
-        // Sniffed resources are the fallback for blob/MSE players.
-        var sniffed = state.media.slice();
-        sniffed.filter(function (u) { return /\.(m3u8|mpd)(\?|#|$)/i.test(u); }).forEach(add);
-        sniffed.forEach(add);
-        return list.length ? list[0] : null;
-      }
-
-      document.addEventListener('click', function (event) {
-        if (!state.pick) return;
-        var target = event.target;
-        if (!target || !(target instanceof Element)) return;
-        event.preventDefault();
-        event.stopPropagation();
-        var url = resolveMedia(target);
-        window.webkit.messageHandlers.takeit.postMessage({
-          url: url || '',
-          kind: 'pick',
-          page: location.href,
-          pageTitle: document.title,
-          extra: { text: (target.innerText || target.tagName || '').slice(0, 80) }
-        });
-        state.setPick(false);
-      }, true);
-
       try {
         new MutationObserver(function () {
           clearTimeout(state.timer);
@@ -352,9 +308,8 @@ final class BrowserModel: NSObject {
     private(set) var candidates: [MediaCandidate] = []
     private(set) var images: [PageImage] = []
     private(set) var statusNote = ""
-    var pickMode = false {
-        didSet { applyPickMode(); notify() }
-    }
+    /// The page sound is muted in the web content, not paused.
+    private(set) var isMuted = false
 
     weak var webView: WKWebView?
     private let store = DownloadStore.shared
@@ -429,7 +384,6 @@ final class BrowserModel: NSObject {
           <div class="hint">
             <p>1. Lance la lecture du média dans la page.</p>
             <p>2. Les flux détectés (HLS, DASH, MP4, audio) apparaissent à droite.</p>
-            <p>3. Ou clique l'icône <b>Sélection</b> (viseur), puis clique la vidéo précise : Take It la surligne et l'extrait.</p>
             <p>Les pop-ups s'ouvrent dans une fenêtre Take It ; le blocage se règle dans Réglages → Extraction guidée.</p>
             <p>Les cookies de cette session sont transmis au téléchargement.</p>
           </div>
@@ -527,23 +481,9 @@ final class BrowserModel: NSObject {
         guard let url = URL(string: rawURL),
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
               let host = url.host, !host.isEmpty else {
-            if kind == "pick" {
-                statusNote = "Aucun média téléchargeable sur cet élément. Lance la lecture, puis réessaie."
-                pickMode = false
-                notify()
-            }
             return false
         }
-        if let existingIndex = candidates.firstIndex(where: { $0.url == url.absoluteString }) {
-            if kind == "pick" {
-                var picked = candidates.remove(at: existingIndex)
-                picked.kind = "pick"
-                if let note, !note.isEmpty { picked.note = note }
-                candidates.insert(picked, at: 0)
-                statusNote = "Média sélectionné : \(picked.fileName)"
-                notify()
-                return true
-            }
+        if candidates.contains(where: { $0.url == url.absoluteString }) {
             return false
         }
         candidates.insert(MediaCandidate(url: url.absoluteString,
@@ -642,8 +582,23 @@ final class BrowserModel: NSObject {
         }
     }
 
-    private func applyPickMode() {
-        webView?.evaluateJavaScript("window.__takeit && window.__takeit.setPick(\(pickMode ? "true" : "false"));")
+    func setStatusNote(_ note: String) {
+        statusNote = note
+        notify()
+    }
+
+    /// Mutes or restores the page's sound without pausing playback.
+    func setMuted(_ muted: Bool) {
+        guard isMuted != muted else { return }
+        isMuted = muted
+        applyMuteState()
+        notify()
+    }
+
+    private func applyMuteState() {
+        webView?.evaluateJavaScript(
+            "window.__takeit && window.__takeit.setMuted(\(isMuted ? "true" : "false"));",
+            completionHandler: nil)
     }
 
     private func notify() {
@@ -687,18 +642,7 @@ extension BrowserModel: WKScriptMessageHandler {
         let pageTitle = body["pageTitle"] as? String
         let note = (body["extra"] as? [String: Any])?["text"] as? String
 
-        if rawURL.isEmpty {
-            if kind == "pick" {
-                statusNote = "Aucun média sur cet élément. Essaie de lancer la lecture puis de cliquer la vidéo."
-                pickMode = false
-                notify()
-            }
-            return
-        }
-        if kind == "pick" {
-            pickMode = false
-            statusNote = "Média sélectionné : \(URL(string: rawURL)?.lastPathComponent ?? rawURL)"
-        }
+        if rawURL.isEmpty { return }
         addCandidate(url: rawURL, kind: kind, page: page, pageTitle: pageTitle, note: note)
     }
 }
@@ -714,7 +658,7 @@ extension BrowserModel: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         progress = 0.6
-        applyPickMode()
+        if isMuted { applyMuteState() }
         notify()
     }
 
@@ -728,7 +672,7 @@ extension BrowserModel: WKNavigationDelegate {
         canGoBack = webView.canGoBack
         canGoForward = webView.canGoForward
         webView.evaluateJavaScript("window.__takeit && window.__takeit.scan && window.__takeit.scan();")
-        applyPickMode()
+        if isMuted { applyMuteState() }
         notify()
     }
 
@@ -860,7 +804,14 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
     private var didLoadStartPage = false
     private var webView: WKWebView?
     private var popups: [PopupWindowController] = []
-    private var imageWindow: ImageBrowserWindowController?
+    private var imagesPanel: ImageBrowserPanelController?
+    private var imagesBubble: BubbleWindow?
+    private var downloadsBubble: BubbleWindow?
+    private var activeBubbleAnchor: NSView?
+    private var bubbleClickMonitor: Any?
+    private var appResignObserver: NSObjectProtocol?
+    private var sidebarAnimation: Timer?
+    private var contentView: GuidedContentView?
     private var isClosing = false
     /// Smoke tests drive the pop-up policy through this override so they never
     /// rewrite the user's saved settings.
@@ -869,6 +820,9 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
     private let topBar = GuidedTopBar()
     private let statusBar = GuidedStatusBar()
     private let sidebar = GuidedSidebar()
+    private let downloadsSidebar = GuidedSidebar(
+        title: "Téléchargements",
+        hintText: "Connecte-toi, résous le captcha, lance la lecture, puis choisis le média ici.")
     private var trafficLightBases: [NSWindow.ButtonType: NSRect] = [:]
 
     /// The native traffic lights sit 16.5 pt from the top and 16.5 pt from
@@ -958,20 +912,29 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         topBar.reloadButton.action = #selector(reload)
         topBar.addressField.target = self
         topBar.addressField.action = #selector(openAddress)
-        topBar.openButton.target = self
-        topBar.openButton.action = #selector(openAddress)
+        topBar.settingsButton.target = self
+        topBar.settingsButton.action = #selector(openSettings)
         topBar.pageButton.target = self
-        topBar.pageButton.action = #selector(addCurrentPage)
-        topBar.pickButton.target = self
-        topBar.pickButton.action = #selector(togglePick)
+        topBar.pageButton.action = #selector(showBookmarks)
+        topBar.muteButton.target = self
+        topBar.muteButton.action = #selector(toggleMute)
+        topBar.panelButton.target = self
+        topBar.panelButton.action = #selector(toggleSidebar)
         topBar.imagesButton.target = self
         topBar.imagesButton.action = #selector(openImages)
+        topBar.downloadButton.target = self
+        topBar.downloadButton.action = #selector(openDownloads)
 
         // Candidate sidebar
         sidebar.onDownload = { [weak self] candidate in self?.model?.download(candidate) }
         sidebar.onCopy = { [weak self] candidate in self?.model?.copyLink(candidate) }
         sidebar.onClearSession = { [weak self] in self?.model?.clearSession() }
         sidebar.onClearList = { [weak self] in self?.model?.clearCandidates() }
+        // The bubble shows the same detected media when the column is hidden.
+        downloadsSidebar.onDownload = sidebar.onDownload
+        downloadsSidebar.onCopy = sidebar.onCopy
+        downloadsSidebar.onClearSession = sidebar.onClearSession
+        downloadsSidebar.onClearList = sidebar.onClearList
 
         let divider = NSBox()
         divider.boxType = .separator
@@ -995,14 +958,25 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         content.addSubview(divider)
         content.addSubview(sidebar)
         content.addSubview(statusBar)
+        // The media column slides off the right edge: clip its off-window part.
+        content.layer?.masksToBounds = true
+        // `topBar` survives a window close; a new window starts with its
+        // column visible, so the header must start at four icons again.
+        content.isSidebarVisible = true
+        content.sidebarProgress = 1
+        topBar.setDownloadsReveal(0)
         window.contentView = content
+        self.contentView = content
         content.needsLayout = true
+        appResignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification,
+            object: nil, queue: .main) { [weak self] _ in self?.dismissBubbles() }
 
         model.onChange = { [weak self] in self?.refresh() }
         // Pictures arrive in bursts while the page loads: the panel coalesces them.
         model.onImagesChange = { [weak self] in
             self?.refreshImageBadge()
-            self?.imageWindow?.scheduleRefresh()
+            self?.imagesPanel?.scheduleRefresh()
         }
         refresh()
         window.setContentSize(NSSize(width: 1180, height: 800))
@@ -1016,7 +990,8 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         }
         topBar.backButton.isEnabled = model.canGoBack
         topBar.forwardButton.isEnabled = model.canGoForward
-        topBar.pickButton.state = model.pickMode ? .on : .off
+        topBar.setMuted(model.isMuted)
+        topBar.setPanelVisible(contentView?.isSidebarVisible ?? true)
         statusBar.label.stringValue = model.statusNote.isEmpty ? model.pageTitle : model.statusNote
         if model.isLoading {
             statusBar.spinner.startAnimation(nil)
@@ -1025,6 +1000,17 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         }
         sidebar.countLabel.stringValue = "\(model.candidates.count)"
         sidebar.candidates = model.candidates
+        downloadsSidebar.countLabel.stringValue = "\(model.candidates.count)"
+        downloadsSidebar.candidates = model.candidates
+        let mediaCount = model.candidates.count
+        topBar.setMediaCount(mediaCount)
+        let mediaNoun = mediaCount > 1 ? "médias détectés" : "média détecté"
+        topBar.downloadButton.toolTip = mediaCount == 0
+            ? "Téléchargements détectés"
+            : "Téléchargements — \(mediaCount) \(mediaNoun)"
+        topBar.downloadButton.setAccessibilityLabel(mediaCount == 0
+            ? "Téléchargements détectés"
+            : "Téléchargements, \(mediaCount) \(mediaNoun)")
         refreshImageBadge()
     }
 
@@ -1046,13 +1032,133 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
     @objc private func goForward() { model?.goForward() }
     @objc private func reload() { model?.reload() }
     @objc private func openAddress() { model?.load(topBar.addressField.stringValue) }
-    @objc private func togglePick() { model?.pickMode = topBar.pickButton.state == .on }
     @objc private func addCurrentPage() { model?.addCurrentPage() }
+
+    /// The book opens the saved links; it can also add or remove the current
+    /// page without leaving the menu.
+    @objc private func showBookmarks() {
+        let menu = makeBookmarksMenu()
+        let point = NSPoint(x: 0, y: topBar.pageButton.bounds.maxY + 4)
+        menu.popUp(positioning: nil, at: point, in: topBar.pageButton)
+    }
+
+    private func makeBookmarksMenu() -> NSMenu {
+        let menu = NSMenu()
+        if let model,
+           let url = model.webView?.url?.absoluteString, !url.isEmpty {
+            let saved = BookmarkStore.shared.contains(url)
+            let toggle = NSMenuItem(title: saved
+                                        ? "Retirer cette page des favoris"
+                                        : "Ajouter cette page aux favoris",
+                                    action: #selector(toggleCurrentBookmark),
+                                    keyEquivalent: "")
+            toggle.target = self
+            menu.addItem(toggle)
+            let queue = NSMenuItem(title: "Ajouter la page à la file de téléchargement",
+                                   action: #selector(addCurrentPage), keyEquivalent: "")
+            queue.target = self
+            menu.addItem(queue)
+            menu.addItem(.separator())
+        }
+        let bookmarks = BookmarkStore.shared.items
+        if bookmarks.isEmpty {
+            let empty = NSMenuItem(title: "Aucun favori", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for bookmark in bookmarks {
+                let item = NSMenuItem(title: bookmark.title.isEmpty ? bookmark.url : bookmark.title,
+                                      action: #selector(openBookmark(_:)),
+                                      keyEquivalent: "")
+                item.target = self
+                item.representedObject = bookmark.url
+                item.toolTip = bookmark.url
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+
+    func debugBookmarkMenuTitles() -> [String] {
+        makeBookmarksMenu().items.filter { !$0.isSeparatorItem }.map(\.title)
+    }
+
+    @objc private func toggleCurrentBookmark() {
+        guard let model,
+              let url = model.webView?.url?.absoluteString, !url.isEmpty else { return }
+        let saved = BookmarkStore.shared.toggle(url: url, title: model.pageTitle)
+        model.setStatusNote(saved ? "Page ajoutée aux favoris." : "Page retirée des favoris.")
+    }
+
+    @objc private func openBookmark(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? String, !url.isEmpty else { return }
+        topBar.addressField.stringValue = url
+        model?.load(url)
+    }
+
+    @objc private func openSettings() {
+        (NSApp.delegate as? AppDelegate)?.openSettings()
+    }
+
+    @objc private func toggleMute() {
+        guard let model else { return }
+        model.setMuted(!model.isMuted)
+        topBar.setMuted(model.isMuted)
+    }
+
+    @objc private func toggleSidebar() {
+        guard let contentView else { return }
+        setSidebar(visible: !contentView.isSidebarVisible)
+    }
+
+    /// Hides or restores the media column. The column keeps its full width and
+    /// slides off the window edge, while the header grows by one button.
+    private func setSidebar(visible: Bool, animated: Bool = true) {
+        guard let contentView else { return }
+        dismissBubbles()
+        contentView.isSidebarVisible = visible
+        topBar.setPanelVisible(visible)
+        let target: CGFloat = visible ? 1 : 0
+        sidebarAnimation?.invalidate()
+        sidebarAnimation = nil
+        guard animated,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              abs(contentView.sidebarProgress - target) > 0.001 else {
+            contentView.sidebarProgress = target
+            topBar.setDownloadsReveal(1 - target)
+            contentView.layoutSubtreeIfNeeded()
+            return
+        }
+        let from = contentView.sidebarProgress
+        let started = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] timer in
+            guard let self, let contentView = self.contentView else {
+                timer.invalidate()
+                return
+            }
+            let elapsed = ProcessInfo.processInfo.systemUptime - started
+            let t = min(1, elapsed / 0.24)
+            let eased = 1 - (1 - t) * (1 - t) * (1 - t)
+            let value = from + (target - from) * CGFloat(eased)
+            contentView.sidebarProgress = value
+            self.topBar.setDownloadsReveal(1 - value)
+            contentView.layoutSubtreeIfNeeded()
+            if t >= 1 {
+                timer.invalidate()
+                if self.sidebarAnimation === timer { self.sidebarAnimation = nil }
+                contentView.sidebarProgress = target
+                self.topBar.setDownloadsReveal(1 - target)
+                contentView.layoutSubtreeIfNeeded()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        sidebarAnimation = timer
+    }
 
     /// Opens the export panel listing every picture found in the page.
     @objc private func openImages() {
-        if imageWindow == nil {
-            let controller = ImageBrowserWindowController()
+        if imagesPanel == nil {
+            let controller = ImageBrowserPanelController()
             controller.imagesProvider = { [weak self] in self?.model?.images ?? [] }
             controller.pageProvider = { [weak self] in
                 guard let model = self?.model else { return nil }
@@ -1071,12 +1177,106 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
                     completion(cookies)
                 }
             }
-            imageWindow = controller
+            imagesPanel = controller
         }
-        imageWindow?.show()
+        guard let panel = imagesPanel else { return }
+        if imagesBubble?.isVisible == true {
+            dismissBubble(imagesBubble)
+            return
+        }
+        if imagesBubble == nil {
+            let bubble = BubbleWindow(size: ImageBrowserPanelController.popoverSize)
+            bubble.setContent(panel.view)
+            imagesBubble = bubble
+            panel.isPresented = { [weak self] in self?.imagesBubble?.isVisible == true }
+        }
+        panel.prepareForPopover()
+        showBubble(imagesBubble, anchoredTo: topBar.imagesButton)
     }
 
-    /// Smoke/screenshot access to the same panel the toolbar button opens.
+    /// Detected media in a bubble when the media column is hidden.
+    @objc private func openDownloads() {
+        guard contentView?.isSidebarVisible == false else { return }
+        if downloadsBubble?.isVisible == true {
+            dismissBubble(downloadsBubble)
+            return
+        }
+        if downloadsBubble == nil {
+            downloadsBubble = BubbleWindow(size: NSSize(width: 360, height: 420))
+        }
+        guard let model, let bubble = downloadsBubble else { return }
+        let size = NSSize(width: 360, height: 420)
+        downloadsSidebar.frame = NSRect(origin: .zero, size: size)
+        downloadsSidebar.candidates = model.candidates
+        downloadsSidebar.countLabel.stringValue = "\(model.candidates.count)"
+        downloadsSidebar.needsLayout = true
+        bubble.setContent(downloadsSidebar)
+        showBubble(bubble, anchoredTo: topBar.downloadButton)
+    }
+
+    private func showBubble(_ bubble: BubbleWindow?, anchoredTo anchor: NSView) {
+        guard let bubble, let window else { return }
+        dismissBubbles(except: bubble)
+        activeBubbleAnchor = anchor
+        bubble.show(below: anchor, in: window)
+        installBubbleMonitor()
+    }
+
+    private func dismissBubble(_ bubble: BubbleWindow?) {
+        guard let bubble else { return }
+        bubble.dismiss()
+        if imagesBubble?.isVisible != true && downloadsBubble?.isVisible != true {
+            removeBubbleMonitor()
+            activeBubbleAnchor = nil
+        }
+    }
+
+    private func dismissBubbles(except keep: BubbleWindow? = nil) {
+        if let imagesBubble, imagesBubble !== keep { imagesBubble.dismiss() }
+        if let downloadsBubble, downloadsBubble !== keep { downloadsBubble.dismiss() }
+        if imagesBubble?.isVisible != true && downloadsBubble?.isVisible != true {
+            removeBubbleMonitor()
+            activeBubbleAnchor = nil
+        }
+    }
+
+    private func installBubbleMonitor() {
+        guard bubbleClickMonitor == nil else { return }
+        bubbleClickMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, let bubble = self.visibleBubble() else {
+                self?.removeBubbleMonitor()
+                return event
+            }
+            if event.window === bubble { return event }
+            if let anchor = self.activeBubbleAnchor,
+               event.window === anchor.window,
+               anchor.convert(anchor.bounds, to: nil).contains(event.locationInWindow) {
+                // The anchor toggles its bubble: close it and consume the click
+                // so the button action does not immediately reopen it.
+                self.dismissBubbles()
+                self.window?.makeKey()
+                return nil
+            }
+            self.dismissBubbles()
+            return event
+        }
+    }
+
+    private func removeBubbleMonitor() {
+        if let bubbleClickMonitor {
+            NSEvent.removeMonitor(bubbleClickMonitor)
+            self.bubbleClickMonitor = nil
+        }
+    }
+
+    private func visibleBubble() -> BubbleWindow? {
+        if let imagesBubble, imagesBubble.isVisible { return imagesBubble }
+        if let downloadsBubble, downloadsBubble.isVisible { return downloadsBubble }
+        return nil
+    }
+
+    /// Smoke access to the same panel the toolbar button opens.
     func debugOpenImages() {
         openImages()
     }
@@ -1088,6 +1288,9 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
 
     func windowDidResize(_ notification: Notification) {
         applyTrafficLightOffset()
+        if imagesBubble?.isVisible == true || downloadsBubble?.isVisible == true {
+            dismissBubbles()
+        }
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -1100,8 +1303,18 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         model?.onImagesChange = nil
         model?.popupHandler = nil
         model?.onQueued = nil
-        imageWindow?.close()
-        imageWindow = nil
+        sidebarAnimation?.invalidate()
+        sidebarAnimation = nil
+        dismissBubbles()
+        imagesBubble = nil
+        downloadsBubble = nil
+        if let appResignObserver {
+            NotificationCenter.default.removeObserver(appResignObserver)
+            self.appResignObserver = nil
+        }
+        imagesPanel?.cancelPendingWork()
+        imagesPanel = nil
+        contentView = nil
         let allPopups = popups
         popups.removeAll()
         for popup in allPopups {
@@ -1187,33 +1400,33 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         model?.candidates ?? []
     }
 
-    func debugSimulatePick() {
-        model?.pickMode = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.model?.webView?.evaluateJavaScript("typeof window.__takeit + ':' + (window.__takeit && typeof window.__takeit.setPick) + ':pick=' + (window.__takeit && window.__takeit.pick)") { value, error in
-                print("PICK_SCRIPT \(value ?? "nil") \(error?.localizedDescription ?? "")")
-            }
-            self?.model?.webView?.evaluateJavaScript("""
-            (function () {
-              if (window.__takeit) window.__takeit.setPick(true);
-              var video = document.querySelector('video');
-              if (!video) return 'no-video';
-              video.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-              return 'clicked';
-            })();
-            """) { _, _ in }
-        }
+    func debugAddCandidate(_ url: String) {
+        model?.addCandidate(url: url, kind: "element", page: nil, note: nil)
+    }
+
+    func debugClearCandidates() {
+        model?.clearCandidates()
     }
 
     func debugStatus() -> String {
-        "pick=\(model?.pickMode ?? false) note=\(model?.statusNote ?? "")"
+        "muted=\(model?.isMuted ?? false) note=\(model?.statusNote ?? "")"
     }
+
+    func debugSidebarVisible() -> Bool { contentView?.isSidebarVisible ?? true }
+
+    func debugPageMuted() -> Bool { model?.isMuted == true }
+
+    func debugClickMuteButton() { topBar.muteButton.performClick(nil) }
 
     func debugAddress() -> String { model?.address ?? "" }
     func debugTitle() -> String { model?.pageTitle ?? "" }
 
     func debugRun(_ script: String) {
         model?.webView?.evaluateJavaScript(script, completionHandler: nil)
+    }
+
+    func debugEvaluate(_ script: String, completion: @escaping (Any?) -> Void) {
+        model?.webView?.evaluateJavaScript(script) { value, _ in completion(value) }
     }
 
     func debugPopupCount() -> Int { popups.count }
@@ -1302,29 +1515,69 @@ final class GuidedBrowserController: NSObject, NSWindowDelegate {
         return row.debugDownloadHitTestable(in: window)
     }
 
-    func debugImagesWindowVisible() -> Bool { imageWindow?.window?.isVisible == true }
+    func debugImagesPopoverVisible() -> Bool { imagesBubble?.isVisible == true }
 
-    func debugImageTileCount() -> Int { imageWindow?.debugTileCount ?? 0 }
-
-    func debugImageSelectedCount() -> Int { imageWindow?.debugSelectedCount ?? 0 }
-
-    func debugImageThumbnailCount() -> Int { imageWindow?.debugThumbnailCount ?? 0 }
-
-    func debugImageDownloadButtonTitle() -> String { imageWindow?.debugDownloadButtonTitle ?? "" }
-
-    func debugImageDownloadSummary() -> String { imageWindow?.debugDownloadSummary ?? "" }
-
-    func debugImageIsDownloading() -> Bool { imageWindow?.debugIsDownloading ?? false }
-
-    func debugToggleImageTile(_ suffix: String) { imageWindow?.debugToggleTile(matching: suffix) }
-
-    func debugSetImageDownloadDirectory(_ directory: URL) {
-        imageWindow?.debugSetDownloadDirectory(directory)
+    func debugImagePopoverGeometry() -> String {
+        guard let bubble = imagesBubble, let view = imagesPanel?.view else { return "none" }
+        return "view=\(view.frame.integral) surface=\(bubble.contentView?.bounds.integral ?? .zero) window=\(bubble.frame.integral) visible=\(bubble.isVisible)"
     }
 
-    func debugClickImageDownload() { imageWindow?.debugClickDownload() }
+    /// The picture bubble fills its window (no NSPopover shadow margin) and is
+    /// the key window, so its first click reaches a tile or a button.
+    func debugImageBubbleIsClean() -> Bool {
+        guard let bubble = imagesBubble, let view = imagesPanel?.view else { return false }
+        return view.frame == NSRect(origin: .zero, size: ImageBrowserPanelController.popoverSize)
+            && bubble.frame.size.height == ImageBrowserPanelController.popoverSize.height
+                + BubbleWindow.arrowHeight
+            && bubble.isKeyWindow
+    }
 
-    func debugCloseImagesWindow() { imageWindow?.close() }
+    func debugClickDownloadButton() { topBar.downloadButton.performClick(nil) }
+
+    func debugDownloadsBubbleVisible() -> Bool { downloadsBubble?.isVisible == true }
+
+    func debugDownloadsCandidateCount() -> Int { downloadsSidebar.table.numberOfRows }
+
+    func debugCloseDownloadsBubble() { dismissBubble(downloadsBubble) }
+
+    func debugBookmarkCount() -> Int { BookmarkStore.shared.items.count }
+
+    func debugClearBookmarks() { BookmarkStore.shared.removeAll() }
+
+    /// Exercises the same store as the book menu, using the loaded page.
+    func debugToggleCurrentBookmark() -> Bool? {
+        guard let model,
+              let url = model.webView?.url?.absoluteString, !url.isEmpty else { return nil }
+        let saved = BookmarkStore.shared.toggle(url: url, title: model.pageTitle)
+        model.setStatusNote(saved ? "Page ajoutée aux favoris." : "Page retirée des favoris.")
+        return saved
+    }
+
+    func debugImageTileCount() -> Int { imagesPanel?.debugTileCount ?? 0 }
+
+    func debugImageSelectedCount() -> Int { imagesPanel?.debugSelectedCount ?? 0 }
+
+    func debugImageThumbnailCount() -> Int { imagesPanel?.debugThumbnailCount ?? 0 }
+
+    func debugImageDownloadButtonTitle() -> String { imagesPanel?.debugDownloadButtonTitle ?? "" }
+
+    func debugImageDownloadSummary() -> String { imagesPanel?.debugDownloadSummary ?? "" }
+
+    func debugImageIsDownloading() -> Bool { imagesPanel?.debugIsDownloading ?? false }
+
+    func debugToggleImageTile(_ suffix: String) { imagesPanel?.debugToggleTile(matching: suffix) }
+
+    func debugSetImageDownloadDirectory(_ directory: URL) {
+        imagesPanel?.debugSetDownloadDirectory(directory)
+    }
+
+    func debugClickImageDownload() { imagesPanel?.debugClickDownload() }
+
+    func debugCloseImagesPopover() { dismissBubble(imagesBubble) }
+
+    func debugCaptureImagesPanel(to path: String) -> Bool {
+        imagesPanel?.debugCapture(to: path) == true
+    }
 
     func debugMetrics() -> String {
         let windowFrame = window?.frame ?? .zero
@@ -1364,11 +1617,14 @@ enum GuidedChrome {
     static let leftIconWeight: NSFont.Weight = .medium
     static let rightIconWeight: NSFont.Weight = .light
     static let groupPadding: CGFloat = 8
-    static let badgeSize: CGFloat = 22
+    static let badgeSize: CGFloat = 11
     static let addressIconSize: CGFloat = 18
     static let addressIconInset: CGFloat = 18
     static let addressFieldLeftInset: CGFloat = addressIconInset + addressIconSize + headerSpacing
     static let addressFieldRightInset: CGFloat = addressIconInset
+    /// The back arrow sits alone after the search pill, closer to it than to
+    /// the right icon group.
+    static let addressBackGap: CGFloat = 6
 
     /// One line of the address font, used as the field height so the text is
     /// vertically centred inside the pill.
@@ -1491,41 +1747,40 @@ final class GuidedAddressPill: NSView, NSTextFieldDelegate {
 
 }
 
-/// An icon toggle with the rounded glass background of the header.
-final class GuidedGlassToggleButton: NSButton {
-    private let grouped: Bool
+/// The header's sidebar switch: a coral ring marks a visible media panel.
+final class GuidedPanelButton: NSButton {
+    var panelVisible = false {
+        didSet { updateAppearance() }
+    }
 
-    init(symbol: String, tooltip: String, grouped: Bool = false,
-         pointSize: CGFloat = GuidedChrome.rightIconPointSize,
-         weight: NSFont.Weight = GuidedChrome.rightIconWeight) {
-        self.grouped = grouped
+    init() {
         super.init(frame: .zero)
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: tooltip)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
-        toolTip = tooltip
+        image = NSImage(systemSymbolName: "sidebar.right",
+                        accessibilityDescription: "Médias détectés")?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(
+                pointSize: GuidedChrome.rightIconPointSize,
+                weight: GuidedChrome.rightIconWeight))
+        toolTip = "Afficher ou masquer les médias détectés"
         isBordered = false
         bezelStyle = .regularSquare
         focusRingType = .none
         imagePosition = .imageOnly
-        setButtonType(.pushOnPushOff)
         wantsLayer = true
+        layer?.cornerRadius = 13
         updateAppearance()
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    override var state: NSControl.StateValue {
-        didSet { updateAppearance() }
-    }
-
     private func updateAppearance() {
-        let active = state == .on
-        layer?.cornerRadius = grouped ? 13 : 16
-        layer?.borderWidth = grouped ? 0 : 2
-        layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
-        layer?.backgroundColor = (active ? LauncherPalette.coral
-            : (grouped ? NSColor.clear : NSColor.white.withAlphaComponent(0.55))).cgColor
-        contentTintColor = active ? .white : LauncherPalette.ink
+        layer?.borderWidth = panelVisible ? 2 : 0
+        layer?.borderColor = panelVisible
+            ? LauncherPalette.coral.cgColor
+            : NSColor.clear.cgColor
+        layer?.backgroundColor = panelVisible
+            ? LauncherPalette.coral.withAlphaComponent(0.12).cgColor
+            : NSColor.clear.cgColor
+        contentTintColor = panelVisible ? LauncherPalette.coral : LauncherPalette.ink
     }
 }
 
@@ -1533,27 +1788,34 @@ final class GuidedTopBar: NSView {
     let backButton = ClosureButton(symbol: "chevron.left", tooltip: "Retour") {}
     let forwardButton = ClosureButton(symbol: "chevron.right", tooltip: "Avancer") {}
     let reloadButton = ClosureButton(symbol: "arrow.clockwise", tooltip: "Recharger") {}
-    let openButton = ClosureButton(symbol: "arrow.right", tooltip: "Ouvrir l'adresse") {}
-    let pageButton = ClosureButton(symbol: "book",
-                                   tooltip: "Ajouter l'URL de la page à la file de téléchargement") {}
-    let pickButton = GuidedGlassToggleButton(symbol: "scope",
-                                             tooltip: "Clique un élément de la page pour en extraire le média",
-                                             grouped: true)
+    let settingsButton = ClosureButton(symbol: "gearshape", tooltip: "Réglages (⌘,)") {}
+    let pageButton = ClosureButton(symbol: "book", tooltip: "Favoris") {}
+    let muteButton = ClosureButton(symbol: "speaker.wave.2",
+                                   tooltip: "Couper le son de la page") {}
+    let panelButton = GuidedPanelButton()
     let imagesButton = ClosureButton(symbol: "photo.on.rectangle",
                                      tooltip: "Images de la page (export)") {}
-    /// The count badge that overlaps the picture icon.
+    let downloadButton = ClosureButton(symbol: "arrow.down.circle",
+                                       tooltip: "Téléchargements détectés") {}
+    /// The count badges that overlap the picture and download icons.
     let imagesCount = BadgeLabel(labelWithString: "")
+    let downloadsCount = BadgeLabel(labelWithString: "")
     private(set) var imageCount = 0
+    private(set) var mediaCount = 0
+    /// 0 hides the downloads button and shortens the right group; 1 reveals it.
+    private(set) var downloadsReveal: CGFloat = 0
 
     var addressField: NSTextField { addressPill.field }
 
     private let navGroup = NSView()
+    private let reloadIsland = NSView()
     private let rightGroup = NSView()
     private let addressPill = GuidedAddressPill()
     /// Test seam: the header sections, to assert the 16 pt spacing.
     var debugSpacingFrames: (nav: NSRect, pill: NSRect, right: NSRect) {
         (navGroup.frame, addressPill.frame, rightGroup.frame)
     }
+    var debugReloadIslandFrame: NSRect { reloadIsland.frame }
     var debugAddressPill: GuidedAddressPill { addressPill }
 
     override var isFlipped: Bool { true }
@@ -1561,34 +1823,38 @@ final class GuidedTopBar: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
 
-        navGroup.wantsLayer = true
-        navGroup.layer?.cornerRadius = GuidedChrome.controlHeight / 2
-        navGroup.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
-        navGroup.layer?.borderWidth = 2
-        navGroup.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+        styleGlassGroup(navGroup)
+        styleGlassGroup(reloadIsland)
+        styleGlassGroup(rightGroup)
 
-        rightGroup.wantsLayer = true
-        rightGroup.layer?.cornerRadius = GuidedChrome.controlHeight / 2
-        rightGroup.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
-        rightGroup.layer?.borderWidth = 2
-        rightGroup.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
-
-        for button in [backButton, forwardButton, reloadButton] {
+        for button in [backButton, forwardButton, pageButton] {
             styleGroupedIcon(button, pointSize: GuidedChrome.leftIconPointSize,
                              weight: GuidedChrome.leftIconWeight)
             navGroup.addSubview(button)
         }
-        for button in [openButton, pageButton, imagesButton] {
+        for button in [settingsButton, muteButton, imagesButton, downloadButton, panelButton] {
             styleGroupedIcon(button, pointSize: GuidedChrome.rightIconPointSize,
                              weight: GuidedChrome.rightIconWeight)
             rightGroup.addSubview(button)
         }
-        rightGroup.addSubview(pickButton)
+        // The reload arrow sits alone after the pill, in its own glass island.
+        styleGroupedIcon(reloadButton, pointSize: GuidedChrome.leftIconPointSize,
+                         weight: GuidedChrome.leftIconWeight)
+        reloadIsland.addSubview(reloadButton)
 
         addressPill.field.placeholderString = "Colle l'adresse d'une page pour commencer"
-        pickButton.setAccessibilityLabel("Sélection")
+        settingsButton.setAccessibilityLabel("Réglages")
+        pageButton.setAccessibilityLabel("Favoris")
+        muteButton.setAccessibilityLabel("Couper le son de la page")
+        panelButton.setAccessibilityLabel("Afficher ou masquer les médias détectés")
+        imagesButton.setAccessibilityLabel("Images de la page")
+        downloadButton.setAccessibilityLabel("Téléchargements détectés")
+        reloadButton.setAccessibilityLabel("Recharger la page")
+        backButton.setAccessibilityLabel("Retour")
+        downloadButton.alphaValue = 0
+        downloadButton.isHidden = true
 
-        imagesCount.font = .monospacedDigitSystemFont(ofSize: 14, weight: .bold)
+        imagesCount.font = .monospacedDigitSystemFont(ofSize: 8, weight: .bold)
         imagesCount.alignment = .center
         imagesCount.textColor = .white
         imagesCount.wantsLayer = true
@@ -1599,7 +1865,19 @@ final class GuidedTopBar: NSView {
         // The button's accessibility label already announces the count.
         imagesCount.setAccessibilityElement(false)
 
-        for view in [navGroup, addressPill, rightGroup, imagesCount] as [NSView] {
+        downloadsCount.font = .monospacedDigitSystemFont(ofSize: 8, weight: .bold)
+        downloadsCount.alignment = .center
+        downloadsCount.textColor = .white
+        downloadsCount.wantsLayer = true
+        downloadsCount.layer?.cornerRadius = GuidedChrome.badgeSize / 2
+        downloadsCount.layer?.masksToBounds = true
+        downloadsCount.layer?.backgroundColor = NSColor.systemRed.cgColor
+        downloadsCount.isHidden = true
+        downloadsCount.alphaValue = 0
+        downloadsCount.setAccessibilityElement(false)
+
+        for view in [navGroup, addressPill, reloadIsland, rightGroup,
+                     imagesCount, downloadsCount] as [NSView] {
             addSubview(view)
         }
     }
@@ -1626,37 +1904,78 @@ final class GuidedTopBar: NSView {
         let navWidth = 3 * buttonSize + 2 * buttonSpacing + 2 * groupPadding
         navGroup.frame = NSRect(x: left, y: y, width: navWidth, height: controlHeight)
         var x = groupPadding
-        for button in [backButton, forwardButton, reloadButton] {
+        for button in [backButton, forwardButton, pageButton] {
             button.frame = NSRect(x: x, y: buttonY, width: buttonSize, height: buttonSize)
             x += buttonSize + buttonSpacing
         }
 
         let rightSpacing = GuidedChrome.rightButtonSpacing
-        let rightWidth = 4 * buttonSize + 3 * rightSpacing + 2 * groupPadding
+        let reveal = max(0, min(1, downloadsReveal))
+        let rightSlots = 4 + reveal
+        let rightWidth = rightSlots * buttonSize + max(0, rightSlots - 1) * rightSpacing
+            + 2 * groupPadding
         rightGroup.frame = NSRect(x: bounds.width - GuidedChrome.headerSpacing - rightWidth,
                                   y: y, width: rightWidth, height: controlHeight)
-        var groupX = groupPadding
-        for button in [openButton, pageButton, pickButton, imagesButton] {
-            button.frame = NSRect(x: groupX, y: buttonY, width: buttonSize, height: buttonSize)
-            groupX += buttonSize + rightSpacing
+        for (index, button) in [settingsButton, muteButton, imagesButton, downloadButton].enumerated() {
+            button.frame = NSRect(x: groupPadding + CGFloat(index) * (buttonSize + rightSpacing),
+                                  y: buttonY, width: buttonSize, height: buttonSize)
         }
+        // The panel switch is always the last icon, at the fixed right edge.
+        panelButton.frame = NSRect(x: rightWidth - groupPadding - buttonSize,
+                                   y: buttonY, width: buttonSize, height: buttonSize)
+        downloadButton.alphaValue = reveal
+        downloadButton.isHidden = reveal <= 0.001
+
+        // The reload arrow has its own island after the pill. It uses the same
+        // y and height as the pill and the other islands, so the icon centers
+        // on the same line: 6 pt from the pill, 16 pt from the right group.
+        let reloadWidth = buttonSize + groupPadding * 2
+        let reloadX = rightGroup.frame.minX - GuidedChrome.headerSpacing - reloadWidth
+        reloadIsland.frame = NSRect(x: reloadX, y: y, width: reloadWidth, height: controlHeight)
+        reloadButton.frame = NSRect(x: groupPadding, y: buttonY,
+                                    width: buttonSize, height: buttonSize)
 
         let pillX = navGroup.frame.maxX + GuidedChrome.headerSpacing
-        let pillRight = rightGroup.frame.minX - GuidedChrome.headerSpacing
+        let pillRight = reloadX - GuidedChrome.addressBackGap
+
         addressPill.frame = NSRect(x: pillX, y: y,
                                    width: max(280, pillRight - pillX),
                                    height: controlHeight)
 
-        if imagesCount.isHidden {
-            imagesCount.frame = .zero
-        } else {
-            let size = imageCountSize()
-            let imagesFrame = imagesButton.convert(imagesButton.bounds, to: self)
-            imagesCount.frame = NSRect(x: imagesFrame.maxX - size.width + 6,
-                                       y: max(GuidedChrome.topInset, imagesFrame.minY - 6),
-                                       width: size.width,
-                                       height: size.height)
+        updateDownloadsBadge()
+        layoutBadge(imagesCount, over: imagesButton, count: imageCount)
+        layoutBadge(downloadsCount, over: downloadButton, count: mediaCount)
+    }
+
+    /// The count appears only once the column is fully closed, so it never
+    /// draws over the sliding panel or the panel icon.
+    private func updateDownloadsBadge() {
+        let fullyClosed = downloadsReveal >= 0.999
+        downloadsCount.isHidden = mediaCount == 0 || !fullyClosed
+        downloadsCount.alphaValue = fullyClosed ? 1 : 0
+    }
+
+    private func styleGlassGroup(_ group: NSView) {
+        group.wantsLayer = true
+        group.layer?.cornerRadius = GuidedChrome.controlHeight / 2
+        group.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.55).cgColor
+        group.layer?.borderWidth = 2
+        group.layer?.borderColor = NSColor.white.withAlphaComponent(0.9).cgColor
+    }
+
+    /// Puts a count badge at the top right of its icon. Wider counts (99+)
+    /// grow to the right instead of covering the icon.
+    private func layoutBadge(_ badge: NSTextField, over button: NSButton, count: Int) {
+        guard count > 0, !badge.isHidden, !button.isHidden else {
+            badge.frame = .zero
+            return
         }
+        let size = badgeSize(badge)
+        let buttonFrame = button.convert(button.bounds, to: self)
+        let overlap = min(size.width, 12)
+        badge.frame = NSRect(x: buttonFrame.maxX - overlap + 4,
+                             y: max(GuidedChrome.topInset, buttonFrame.minY - 4),
+                             width: size.width, height: size.height)
     }
 
     /// The icon buttons share the glass group's background; the group owns it.
@@ -1670,11 +1989,22 @@ final class GuidedTopBar: NSView {
             NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight))
     }
 
-    private func imageCountSize() -> NSSize {
-        let text = imagesCount.stringValue as NSString
-        let font = imagesCount.font ?? NSFont.systemFont(ofSize: 14, weight: .bold)
-        let width = ceil(text.size(withAttributes: [.font: font]).width) + 14
+    private func badgeSize(_ badge: NSTextField) -> NSSize {
+        let text = badge.stringValue as NSString
+        let font = badge.font ?? NSFont.monospacedDigitSystemFont(ofSize: 8, weight: .bold)
+        let width = ceil(text.size(withAttributes: [.font: font]).width) + 7
         return NSSize(width: max(GuidedChrome.badgeSize, width), height: GuidedChrome.badgeSize)
+    }
+
+    private func popBadge(_ badge: NSTextField) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let layer = badge.layer else { return }
+        let pop = CAKeyframeAnimation(keyPath: "transform.scale")
+        pop.values = [0.65, 1.12, 1.0]
+        pop.keyTimes = [0, 0.6, 1]
+        pop.duration = 0.28
+        pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        layer.add(pop, forKey: "count-pop")
     }
 
     /// Shows the detected picture count as a badge over the icon, with a pop
@@ -1686,16 +2016,44 @@ final class GuidedTopBar: NSView {
         imagesCount.isHidden = count == 0
         imagesCount.layer?.backgroundColor = NSColor.systemRed.cgColor
         imagesCount.textColor = .white
-        if changed, count > 0,
-           !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-           let layer = imagesCount.layer {
-            let pop = CAKeyframeAnimation(keyPath: "transform.scale")
-            pop.values = [0.65, 1.12, 1.0]
-            pop.keyTimes = [0, 0.6, 1]
-            pop.duration = 0.28
-            pop.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            layer.add(pop, forKey: "count-pop")
-        }
+        if changed, count > 0 { popBadge(imagesCount) }
+        needsLayout = true
+    }
+
+    /// Shows the detected media count over the downloads icon when the media
+    /// column is hidden. Zero or a hidden icon hides the badge.
+    func setMediaCount(_ count: Int) {
+        let changed = count != mediaCount
+        mediaCount = count
+        downloadsCount.stringValue = count > 99 ? "99+" : "\(count)"
+        updateDownloadsBadge()
+        downloadsCount.layer?.backgroundColor = NSColor.systemRed.cgColor
+        downloadsCount.textColor = .white
+        if changed, count > 0, !downloadsCount.isHidden { popBadge(downloadsCount) }
+        needsLayout = true
+    }
+
+    /// The speaker shows the page's sound state: a slash means muted.
+    func setMuted(_ muted: Bool) {
+        let symbol = muted ? "speaker.slash" : "speaker.wave.2"
+        muteButton.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(
+                pointSize: GuidedChrome.rightIconPointSize,
+                weight: GuidedChrome.rightIconWeight))
+        muteButton.contentTintColor = muted ? LauncherPalette.coral : LauncherPalette.ink
+        muteButton.toolTip = muted ? "Rétablir le son de la page" : "Couper le son de la page"
+        muteButton.setAccessibilityLabel(muteButton.toolTip)
+    }
+
+    func setPanelVisible(_ visible: Bool) {
+        panelButton.panelVisible = visible
+    }
+
+    /// Animates the right group from 4 icons to 5 (and back) in sync with the
+    /// media column slide.
+    func setDownloadsReveal(_ value: CGFloat) {
+        downloadsReveal = max(0, min(1, value))
+        updateDownloadsBadge()
         needsLayout = true
     }
 }
@@ -1734,7 +2092,7 @@ final class GuidedSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
     private let titleLabel = NSTextField(labelWithString: "Médias détectés")
     private let hint = NSTextField(wrappingLabelWithString:
-        "Connecte-toi, résous le captcha, lance la lecture, puis choisis le média ici. L'icône « Sélection » (viseur) surligne les éléments cliquables.")
+        "Connecte-toi, résous le captcha, lance la lecture, puis choisis le média ici.")
     private let sessionButton = ClosureButton(title: "Effacer la session") {}
     private let clearButton = ClosureButton(title: "Vider la liste") {}
 
@@ -1786,6 +2144,12 @@ final class GuidedSidebar: NSView, NSTableViewDataSource, NSTableViewDelegate {
         for view in [titleLabel, countLabel, hint, scroll, sessionButton, clearButton] as [NSView] {
             addSubview(view)
         }
+    }
+
+    convenience init(title: String, hintText: String) {
+        self.init(frame: .zero)
+        titleLabel.stringValue = title
+        hint.stringValue = hintText
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -1847,6 +2211,15 @@ final class GuidedContentView: NSView {
     static let statusBarHeight: CGFloat = 26
     static let sidebarWidth: CGFloat = 340
 
+    /// Target state requested by the panel button. `sidebarProgress` animates
+    /// between 1 (fully shown) and 0 (fully hidden).
+    var isSidebarVisible = true {
+        didSet { needsLayout = true }
+    }
+    var sidebarProgress: CGFloat = 1 {
+        didSet { needsLayout = true }
+    }
+
     override var isFlipped: Bool { true }
 
     override func layout() {
@@ -1854,18 +2227,31 @@ final class GuidedContentView: NSView {
         let bounds = self.bounds
         let topHeight = Self.topBarHeight
         let statusHeight = Self.statusBarHeight
-        let sideWidth = min(Self.sidebarWidth, max(280, bounds.width * 0.4))
+        let progress = max(0, min(1, sidebarProgress))
+        let fullWidth = min(Self.sidebarWidth, max(280, bounds.width * 0.4))
+        let sideWidth = fullWidth * progress
+        let sidebarShown = progress > 0.001
         let contentHeight = max(0, bounds.height - topHeight - statusHeight)
 
         topBar?.frame = NSRect(x: 0, y: 0, width: bounds.width, height: topHeight)
         statusBar?.frame = NSRect(x: 0, y: bounds.height - statusHeight,
                                   width: bounds.width, height: statusHeight)
-        sidebar?.frame = NSRect(x: bounds.width - sideWidth, y: topHeight,
-                                width: sideWidth, height: contentHeight)
-        divider?.frame = NSRect(x: bounds.width - sideWidth - 1, y: topHeight,
-                                width: 1, height: contentHeight)
+        sidebar?.isHidden = !sidebarShown
+        divider?.isHidden = !sidebarShown
+        if sidebarShown {
+            // Keep the full column width and slide it off the window edge.
+            sidebar?.frame = NSRect(x: bounds.width - sideWidth, y: topHeight,
+                                    width: fullWidth, height: contentHeight)
+            divider?.frame = NSRect(x: bounds.width - sideWidth - 1, y: topHeight,
+                                    width: 1, height: contentHeight)
+        } else {
+            sidebar?.frame = NSRect(x: bounds.width, y: topHeight,
+                                    width: fullWidth, height: contentHeight)
+            divider?.frame = .zero
+        }
         webView?.frame = NSRect(x: 0, y: topHeight,
-                                width: max(0, bounds.width - sideWidth - 1), height: contentHeight)
+                                width: max(0, bounds.width - (sidebarShown ? sideWidth + 1 : 0)),
+                                height: contentHeight)
     }
 }
 
