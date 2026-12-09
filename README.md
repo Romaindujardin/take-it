@@ -27,13 +27,13 @@ For pages that need a session, a captcha, or a JavaScript player, Take It opens 
 ## Preview
 
 <p align="center">
-  <img src="docs/screenshots/main.png" width="860" alt="Take It window: the downloads list with a completed item">
+  <img src="docs/screenshots/main.png" width="860" alt="Take It window: a completed download with its preview">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/guided.png" width="400" align="top" alt="Guided extraction: the new toolbar next to the list of detected media">
+  <img src="docs/screenshots/guided.png" width="400" align="top" alt="Guided extraction: back, forward and book, the reload arrow, and the detected media list">
   &nbsp;&nbsp;&nbsp;
-  <img src="docs/screenshots/images.png" width="400" align="top" alt="Page images panel with ten thumbnails, seven of them selected">
+  <img src="docs/screenshots/images.png" width="400" align="top" alt="Page images bubble with ten images, seven of them selected">
 </p>
 
 <p align="center"><sub><b>Guided extraction</b> — detected media from a page session &nbsp;·&nbsp; <b>Page images</b> — preview, multi-select, export</sub></p>
